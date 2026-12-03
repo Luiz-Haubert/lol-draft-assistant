@@ -22,7 +22,8 @@ $env:RIOT_API_KEY = "RGAPI-..."   # nunca coloque a key no código
 | `python crawler.py --target 100000` | Coleta partidas (retomável: pode parar com Ctrl+C) |
 | `python check_db.py` | Resumo do banco de partidas |
 | `python aggregate.py` | Calcula base, counters e sinergias (`data/stats.db`) |
-| `python recommender.py` | Recomendador no terminal |
+| `python pool.py --riot-id "Nome#TAG"` | Monta seu pool pessoal (maestria + histórico) |
+| `python recommender.py` | Recomendador no terminal (digite `modo` para alternar com/sem bônus do pool) |
 
 ## Roteiro
 
@@ -31,6 +32,6 @@ $env:RIOT_API_KEY = "RGAPI-..."   # nunca coloque a key no código
 3. ~~Agregação com suavização bayesiana~~
 4. ~~Recomendador CLI~~
 5. Validação e ajuste de pesos
-6. Pool pessoal (maestria + histórico)
+6. ~~Pool pessoal (maestria + histórico)~~
 7. Leitura do draft ao vivo pelo cliente (LCU, somente leitura)
 8. Interface Streamlit e atualização por patch

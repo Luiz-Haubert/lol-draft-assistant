@@ -8,19 +8,27 @@ dá uma nota para cada campeão que você poderia pegar:
        + W_COUNTER * counters contra os outros inimigos
        + W_SYNERGY * sinergias com os seus aliados
 
+       + bônus de conforto, se o campeão é do seu pool (etapa 6)
+
 Tudo em log-odds, por isso dá para somar. Pares sem dados contam 0 (neutro).
+
+Modos (digite 'modo' no lugar dos bans para alternar):
+  bonus -> todos os campeões, com bônus para os do seu pool
+  off   -> todos os campeões, sem bônus (visão geral)
+  only  -> só os campeões do seu pool
 
 Rode:  python recommender.py
 A classe Recommender também será usada pelo LCU (etapa 7) e pelo Streamlit (etapa 8).
 """
 import difflib
 import itertools
+import json
 import math
 import sqlite3
 import unicodedata
 from dataclasses import dataclass, field
 
-from config import STATS_DB_FILE
+from config import POOL_FILE, STATS_DB_FILE
 from ddragon import load_champions
 
 # Pesos de cada tipo de termo. Chute inicial: vamos ajustar na etapa 5.
@@ -32,6 +40,15 @@ W_SYNERGY = 0.5    # os 4 aliados
 # fora de função feitas por poucos jogadores (ex.: um one-trick de Hwei adc).
 MIN_PICK_RATE = 0.01
 MIN_CANDIDATE_GAMES = 30
+
+# Bônus de conforto (etapa 6), em log-odds. Jogadores costumam ganhar mais
+# com campeões que dominam; 0.20 é ~+5 pontos percentuais perto de 50%.
+POOL_STRONG_BONUS = 0.20   # 3+ jogos recentes com esse campeão nessa role
+POOL_LIGHT_BONUS = 0.10    # 1-2 jogos recentes, ou muita maestria numa role comum do campeão
+POOL_MASTERY_MIN = 100_000
+MAIN_ROLE_SHARE = 0.25     # "role comum" = pelo menos 25% dos jogos do campeão são nela
+
+MODE_LABEL = {"bonus": "com bônus do seu pool", "off": "sem bônus (visão geral)", "only": "só o seu pool"}
 
 ROLES = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"]
 ROLE_LABEL = {"TOP": "top", "JUNGLE": "jungle", "MIDDLE": "mid", "BOTTOM": "adc", "UTILITY": "sup"}
@@ -63,11 +80,12 @@ def sigmoid(x: float) -> float:
 @dataclass
 class Term:
     """Um pedaço da nota, para explicar a recomendação."""
-    kind: str          # 'vs' ou 'com'
-    other: int         # championId do outro campeão
+    kind: str          # 'vs', 'com' ou 'pool'
+    other: int         # championId do outro campeão (None para 'pool')
     other_role: str
     value: float       # contribuição em log-odds (já multiplicada pelo peso)
     games: int
+    note: str = ""     # texto extra (usado pelo termo de pool)
 
 
 @dataclass
@@ -84,6 +102,7 @@ class Recommender:
         self.champs = load_champions()                          # id -> nome
         self.by_norm = {normalize(n): cid for cid, n in self.champs.items()}
         self._load_stats()
+        self._load_pool()
 
     # ------------------------------------------------------------------ dados
     def _load_stats(self):
@@ -107,9 +126,41 @@ class Recommender:
         conn.close()
         # Total de escolhas por role (para calcular pick rate).
         self.role_games = {r: 0 for r in ROLES}
-        for (_, role), (_, _, games) in self.base.items():
+        self.champ_games = {}  # total de jogos de cada campeão somando todas as roles
+        for (champ, role), (_, _, games) in self.base.items():
             if role in self.role_games:
                 self.role_games[role] += games
+            self.champ_games[champ] = self.champ_games.get(champ, 0) + games
+
+    def _load_pool(self):
+        """Lê data/pool.json (gerado pelo pool.py), se existir."""
+        self.has_pool = POOL_FILE.exists()
+        self.pool_mastery, self.pool_history = {}, {}
+        if not self.has_pool:
+            return
+        raw = json.loads(POOL_FILE.read_text(encoding="utf-8"))
+        self.pool_mastery = {int(c): pts for c, pts in raw["mastery"].items()}
+        self.pool_history = {
+            (int(c), role): (games, wins)
+            for c, roles in raw["history"].items()
+            for role, (games, wins) in roles.items()
+        }
+
+    def comfort(self, champ: int, role: str):
+        """Quanto você domina esse campeão nessa role. Retorna (bônus em log-odds, explicação)."""
+        games, _ = self.pool_history.get((champ, role), (0, 0))
+        points = self.pool_mastery.get(champ, 0)
+        mastery_txt = f", {points // 1000}k de maestria" if points >= 1000 else ""
+        if games >= 3:
+            return POOL_STRONG_BONUS, f"{games} jogos recentes nessa role{mastery_txt}"
+        if games >= 1:
+            return POOL_LIGHT_BONUS, f"{games} jogo(s) recente(s) nessa role{mastery_txt}"
+        # Sem jogos recentes: vale a maestria, mas só se essa role é comum para o campeão
+        # (maestria alta de Lux não deve virar bônus para Lux jungle).
+        share = self.base.get((champ, role), (0, 0, 0))[2] / max(self.champ_games.get(champ, 0), 1)
+        if points >= POOL_MASTERY_MIN and share >= MAIN_ROLE_SHARE:
+            return POOL_LIGHT_BONUS, f"{points // 1000}k de maestria"
+        return 0.0, ""
 
     # ------------------------------------------------------------- entrada
     def find_champion(self, text: str):
@@ -146,16 +197,28 @@ class Recommender:
         return self.champs.get(champ, str(champ))
 
     # ------------------------------------------------------------- cálculo
-    def recommend(self, my_role, allies, enemies, bans=(), top_n=5):
+    def recommend(self, my_role, allies, enemies, bans=(), top_n=5, mode="bonus"):
         """allies/enemies: lista de (championId, role). bans: lista de championId.
+        mode: 'bonus', 'off' ou 'only' (ver o topo do arquivo).
         Retorna as top_n Recommendation, da melhor para a pior."""
+        if not self.has_pool:
+            mode = "off"
         unavailable = {c for c, _ in allies} | {c for c, _ in enemies} | set(bans)
         min_games = max(MIN_CANDIDATE_GAMES, MIN_PICK_RATE * self.role_games[my_role])
         results = []
         for (champ, role), (base_lo, base_wr, games) in self.base.items():
-            if role != my_role or champ in unavailable or games < min_games:
+            if role != my_role or champ in unavailable:
+                continue
+            bonus, note = self.comfort(champ, my_role) if mode != "off" else (0.0, "")
+            if mode == "only" and bonus == 0:
+                continue
+            # Campeões do seu pool só precisam do mínimo absoluto de jogos: se você joga
+            # um pick pouco comum, ele ainda pode aparecer.
+            if games < (MIN_CANDIDATE_GAMES if bonus > 0 else min_games):
                 continue
             rec = Recommendation(champ, base_lo, base_wr, games)
+            if bonus:
+                rec.terms.append(Term("pool", None, my_role, bonus, 0, note))
 
             for enemy, enemy_role in enemies:
                 d, g = self.counter.get((champ, my_role, enemy, enemy_role), (0.0, 0))
@@ -177,13 +240,16 @@ class Recommender:
         base_lo = math.log(rec.base_wr / (1 - rec.base_wr))
         parts = []
         for t in sorted(rec.terms, key=lambda t: abs(t.value), reverse=True)[:max_terms]:
-            if t.games == 0:
+            if t.games == 0 and t.kind != "pool":
                 continue
             # Efeito desse termo sozinho: winrate base + termo, menos winrate base.
             pp = (sigmoid(base_lo + t.value) - rec.base_wr) * 100
             if abs(pp) < 0.1:
                 continue
-            parts.append(f"{pp:+.1f}% {t.kind} {self.name(t.other)} ({ROLE_LABEL[t.other_role]}, {t.games} jogos)")
+            if t.kind == "pool":
+                parts.append(f"{pp:+.1f}% conforto ({t.note})")
+            else:
+                parts.append(f"{pp:+.1f}% {t.kind} {self.name(t.other)} ({ROLE_LABEL[t.other_role]}, {t.games} jogos)")
         return " | ".join(parts) if parts else "sem dados de confronto/sinergia relevantes"
 
 
@@ -238,30 +304,56 @@ def ask_role():
         print("  Role inválida. Use top, jg, mid, adc ou sup.")
 
 
+MODE_CYCLE = {"bonus": "off", "off": "only", "only": "bonus"}
+
+
+def show(rec: Recommender, draft, mode):
+    bans, my_role, allies, enemies = draft
+    results = rec.recommend(my_role, allies, enemies, bans, mode=mode)
+    print(f"\nTop {len(results)} para {ROLE_LABEL[my_role]} — {MODE_LABEL[mode]}:")
+    if not results:
+        print("  nenhum candidato (no modo 'só o seu pool', talvez você não jogue essa role)")
+    for i, r in enumerate(results, 1):
+        print(f"{i}. {rec.name(r.champ):15} nota {sigmoid(r.score):.1%}  "
+              f"(base {r.base_wr:.1%}, {r.base_games} jogos)")
+        print(f"     {rec.explain(r)}")
+    print()
+
+
 def main():
     rec = Recommender()
     patches, region, matches = rec.meta
     print(f"Estatísticas: patches {patches}, {region}, {matches} partidas.")
+    if rec.has_pool:
+        print("Pool pessoal carregado. Digite 'modo' nos bans para alternar: com bônus -> sem bônus -> só pool.")
+    else:
+        print("Sem pool pessoal (rode 'python pool.py --riot-id \"Nome#TAG\"' para criar).")
     print("Formato: nomes separados por vírgula, role opcional depois do nome (ex.: 'leona sup, jinx adc').")
     print("Roles: top, jg, mid, adc, sup. Digite 'sair' nos bans (ou Ctrl+C) para sair.\n")
 
+    mode = "bonus" if rec.has_pool else "off"
+    last_draft = None
     while True:
         # Mesma ordem do draft: bans primeiro, depois as escolhas.
         bans_text = input("Bans: ").strip()
         if bans_text.lower() == "sair":
             break
+        if bans_text.lower() == "modo":
+            if not rec.has_pool:
+                print("  Sem pool pessoal: rode o pool.py primeiro.\n")
+                continue
+            mode = MODE_CYCLE[mode]
+            print(f"  Modo agora: {MODE_LABEL[mode]}")
+            if last_draft:
+                show(rec, last_draft, mode)  # mostra o último draft de novo, no modo novo
+            continue
+
         bans = parse_bans(rec, bans_text)
         my_role = ask_role()
         allies = parse_team(rec, input("Aliados já escolhidos: "), taken_roles={my_role})
         enemies = parse_team(rec, input("Inimigos já escolhidos: "), taken_roles=set())
-
-        results = rec.recommend(my_role, allies, enemies, bans)
-        print(f"\nTop {len(results)} para {ROLE_LABEL[my_role]}:")
-        for i, r in enumerate(results, 1):
-            print(f"{i}. {rec.name(r.champ):15} nota {sigmoid(r.score):.1%}  "
-                  f"(base {r.base_wr:.1%}, {r.base_games} jogos)")
-            print(f"     {rec.explain(r)}")
-        print()
+        last_draft = (bans, my_role, allies, enemies)
+        show(rec, last_draft, mode)
 
 
 if __name__ == "__main__":

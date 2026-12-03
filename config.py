@@ -27,6 +27,7 @@ CHAMPIONS_FILE = DATA_DIR / "champions.json"  # {championId: nome}
 PATCH_FILE = DATA_DIR / "patch.json"          # versão atual do Data Dragon
 DB_FILE = DATA_DIR / "draft.db"               # partidas brutas (o crawler escreve aqui)
 STATS_DB_FILE = DATA_DIR / "stats.db"         # estatísticas calculadas (a agregação escreve aqui)
+POOL_FILE = DATA_DIR / "pool.json"            # seu pool pessoal (etapa 6)
 
 
 def get_api_key() -> str:
