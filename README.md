@@ -24,6 +24,7 @@ $env:RIOT_API_KEY = "RGAPI-..."   # nunca coloque a key no código
 | `python aggregate.py` | Calcula base, counters e sinergias (`data/stats.db`) |
 | `python pool.py --riot-id "Nome#TAG"` | Monta seu pool pessoal (maestria + histórico) |
 | `python recommender.py` | Recomendador no terminal (digite `modo` para alternar com/sem bônus do pool) |
+| `python live_draft.py` | Recomendações ao vivo lendo a seleção de campeões do cliente (somente leitura; `--role mid` em personalizado) |
 
 ## Roteiro
 

@@ -1,3 +1,4 @@
 riotwatcher
 requests
 pandas
+lcu-driver
