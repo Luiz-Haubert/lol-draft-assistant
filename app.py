@@ -91,6 +91,25 @@ def team_text(team):
     return ", ".join(f"{rec.name(c)} ({ROLE_NAME[r]})" for c, r in team) or "—"
 
 
+def show_ban_suggestions(container, my_role, unavailable, title=True):
+    """Duas colunas: contra o seu pool | geral (só estatística)."""
+    personal, general = rec.suggest_bans(my_role, unavailable)
+    if title:
+        container.subheader("Sugestão de bans")
+    left, right = container.columns(2)
+    left.markdown("**Contra o seu pool**")
+    if not rec.has_pool:
+        left.info("Rode `python pool.py` para ver os counters do seu pool.")
+    elif not personal:
+        left.info("Nenhum counter relevante para o seu pool nessa role.")
+    right.markdown("**Geral (estatística)**")
+    for column, items in ((left, personal), (right, general)):
+        for i, b in enumerate(items, 1):
+            box = column.container(border=True)
+            box.markdown(f"**{i}. {rec.name(b.champ)}**")
+            box.caption(b.detail)
+
+
 # ---------------------------------------------------------------- modo ao vivo
 @st.fragment(run_every="2s")
 def live_view():
@@ -120,13 +139,19 @@ def live_view():
         f"**Inimigos:** {team_text(enemies)}"
     )
     st.divider()
+    # Fase de bans (nenhum campeão escolhido ainda): sugestões de ban primeiro.
+    if not allies and not enemies:
+        show_ban_suggestions(st, my_role, bans)
+        st.divider()
     show_results(my_role, allies, enemies, bans)
 
 
 # ---------------------------------------------------------------- modo manual
 def manual_view():
-    ban_names = st.multiselect("Bans", names, placeholder="Escolha os campeões banidos")
+    # Ordem do draft: a role você já sabe no lobby; depois vêm as sugestões e os bans.
     my_role = st.selectbox("Sua role", ROLES, format_func=ROLE_NAME.get)
+    ban_box = st.container()  # as sugestões aparecem aqui, mas são calculadas no fim (já sabendo os picks)
+    ban_names = st.multiselect("Bans", names, placeholder="Escolha os campeões banidos")
 
     col_allies, col_enemies = st.columns(2)
     allies = []
@@ -159,8 +184,13 @@ def manual_view():
     if repeated:
         st.warning("Escolhido mais de uma vez: " + ", ".join(repeated))
 
+    ban_ids = [id_of[n] for n in ban_names]
+    # Fica aberto enquanto ninguém escolheu campeão; depois dá para abrir clicando.
+    with ban_box.expander("Sugestão de bans", expanded=not allies and not enemies):
+        show_ban_suggestions(st, my_role, ban_ids + [c for c, _ in allies + enemies], title=False)
+
     st.divider()
-    show_results(my_role, allies, enemies, [id_of[n] for n in ban_names])
+    show_results(my_role, allies, enemies, ban_ids)
 
 
 # ---------------------------------------------------------------- página

@@ -26,7 +26,8 @@ import time
 from lcu_driver import Connector
 
 from config import SESSION_DUMP_FILE
-from recommender import MODE_CYCLE, MODE_LABEL, ROLE_LABEL, Recommender, parse_role, sigmoid
+from recommender import (MODE_CYCLE, MODE_LABEL, ROLE_LABEL, Recommender, parse_role,
+                         print_ban_suggestions, sigmoid)
 
 SESSION_URI = "/lol-champ-select/v1/session"
 # O cliente usa nomes em minúsculo; nossos dados usam os nomes do match-v5.
@@ -100,6 +101,9 @@ def print_draft(rec: Recommender, draft, mode, phase):
     print(f"Bans:     {', '.join(rec.name(c) for c in bans) or '-'}")
     print(f"Aliados:  {names(allies)}")
     print(f"Inimigos: {names(enemies)}")
+    # Antes de qualquer campeão aparecer (fase de bans), mostra as sugestões de ban.
+    if not allies and not enemies:
+        print_ban_suggestions(rec, my_role, bans)
     results = rec.recommend(my_role, allies, enemies, bans, mode=mode)
     print(f"\nTop {len(results)}:")
     for i, r in enumerate(results, 1):

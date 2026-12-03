@@ -97,6 +97,14 @@ class Recommendation:
     terms: list = field(default_factory=list)
 
 
+@dataclass
+class BanSuggestion:
+    champ: int
+    score: float     # "dano esperado" do campeão (log-odds x chance de aparecer); maior = banir antes
+    short: str       # texto curto (terminal)
+    detail: str      # texto longo (interface)
+
+
 class Recommender:
     def __init__(self):
         self.champs = load_champions()                          # id -> nome
@@ -252,6 +260,83 @@ class Recommender:
                 parts.append(f"{pp:+.1f}% {t.kind} {self.name(t.other)} ({ROLE_LABEL[t.other_role]}, {t.games} jogos)")
         return " | ".join(parts) if parts else "sem dados de confronto/sinergia relevantes"
 
+    # ------------------------------------------------------------- bans
+    def _is_viable(self, champ, role, games):
+        """Mesmo filtro dos candidatos: só conta quem é jogado de verdade naquela role."""
+        return games >= max(MIN_CANDIDATE_GAMES, MIN_PICK_RATE * self.role_games[role])
+
+    def my_pool_in_role(self, role):
+        """{championId: peso} dos campeões do seu pool nessa role.
+        Peso = jogos recentes nessa role (no mínimo 1, para quem só tem maestria)."""
+        pool = {}
+        for (champ, r) in self.base:
+            if r == role and self.comfort(champ, role)[0] > 0:
+                pool[champ] = max(self.pool_history.get((champ, role), (0, 0))[0], 1)
+        return pool
+
+    def suggest_bans(self, my_role, unavailable=(), top_n=5):
+        """Retorna (bans contra o seu pool, bans gerais), cada um uma lista de BanSuggestion.
+
+        A ideia de "valor de ban": um campeão só vale ser banido se ele é ruim para você
+        E aparece com frequência. Então:
+            valor = chance de o inimigo pegar (pick rate na role) x quanto ele te prejudica
+
+        Geral:    prejuízo = força base dele (log-odds), somando as roles em que é jogado.
+        Seu pool: prejuízo = força base dele na SUA lane - counter dos seus campeões contra ele,
+                  em média ponderada pelos seus jogos (o campeão que você mais joga pesa mais).
+        Campeões do seu pool nunca são sugeridos (você não vai querer banir seu main).
+        """
+        pool = self.my_pool_in_role(my_role) if self.has_pool else {}
+        skip = set(unavailable) | set(pool)
+
+        # --- Geral
+        general = {}
+        for (champ, role), (lo, wr, games) in self.base.items():
+            if champ in skip or role not in self.role_games or not self._is_viable(champ, role, games):
+                continue
+            presence = games / self.role_games[role]  # chance de o time inimigo ter ele nessa role
+            total, best = general.get(champ, (0.0, None))
+            if best is None or presence > best[0]:
+                best = (presence, role, wr)
+            general[champ] = (total + presence * lo, best)
+        general_list = []
+        for champ, (score, (presence, role, wr)) in general.items():
+            if score <= 0:
+                continue  # campeão abaixo de 50%: não vale o ban
+            general_list.append(BanSuggestion(
+                champ, score,
+                short=f"{wr:.1%} vit., {presence:.0%} pick",
+                detail=f"{wr:.1%} de vitória como {ROLE_LABEL[role]}, escolhido em {presence:.0%} das partidas",
+            ))
+        general_list.sort(key=lambda b: b.score, reverse=True)
+
+        # --- Contra o seu pool (oponentes da sua lane)
+        personal_list = []
+        if pool:
+            total_weight = sum(pool.values())
+            for (champ, role), (lo_b, wr, games) in self.base.items():
+                if role != my_role or champ in skip or not self._is_viable(champ, role, games):
+                    continue
+                per_champ = []
+                for mine, weight in pool.items():
+                    delta, _ = self.counter.get((mine, my_role, champ, my_role), (0.0, 0))
+                    per_champ.append((lo_b - delta, mine, weight))  # log-odds que o seu campeão perde
+                harm = sum(h * w for h, _, w in per_champ) / total_weight
+                if harm <= 0:
+                    continue  # na média ele é bom para você: não banir
+                presence = games / self.role_games[role]
+                pp = (sigmoid(-harm) - 0.5) * 100
+                worst = sorted(per_champ, reverse=True)[:2]
+                worst_txt = ", ".join(f"{(sigmoid(-h) - 0.5) * 100:+.1f}% p/ {self.name(m)}" for h, m, _ in worst)
+                personal_list.append(BanSuggestion(
+                    champ, presence * harm,
+                    short=f"{pp:+.1f}% p/ você, {presence:.0%} pick",
+                    detail=f"{worst_txt} · escolhido em {presence:.0%} das partidas",
+                ))
+            personal_list.sort(key=lambda b: b.score, reverse=True)
+
+        return personal_list[:top_n], general_list[:top_n]
+
 
 # ---------------------------------------------------------------------------
 # Interface de terminal
@@ -295,16 +380,22 @@ def parse_bans(rec: Recommender, text: str):
     return bans
 
 
-def ask_role():
-    """Pergunta a role até receber uma válida."""
-    while True:
-        role = parse_role(input("Sua role: "))
-        if role:
-            return role
-        print("  Role inválida. Use top, jg, mid, adc ou sup.")
-
-
 MODE_CYCLE = {"bonus": "off", "off": "only", "only": "bonus"}
+
+
+def print_ban_suggestions(rec: Recommender, my_role, unavailable=()):
+    """Duas colunas lado a lado: contra o seu pool | geral (só estatística)."""
+    personal, general = rec.suggest_bans(my_role, unavailable)
+    left_title = "Contra o seu pool" if rec.has_pool else "Contra o seu pool (rode o pool.py)"
+    width = 44
+    print(f"\nSugestão de bans (você joga {ROLE_LABEL[my_role]}):")
+    print(f"  {left_title:<{width}} | Geral (estatística)")
+    print(f"  {'-' * width}-+-{'-' * width}")
+    for i in range(max(len(personal), len(general))):
+        left = f"{i + 1}. {rec.name(personal[i].champ)} ({personal[i].short})" if i < len(personal) else ""
+        right = f"{i + 1}. {rec.name(general[i].champ)} ({general[i].short})" if i < len(general) else ""
+        print(f"  {left:<{width}} | {right}")
+    print()
 
 
 def show(rec: Recommender, draft, mode):
@@ -325,20 +416,21 @@ def main():
     patches, region, matches = rec.meta
     print(f"Estatísticas: patches {patches}, {region}, {matches} partidas.")
     if rec.has_pool:
-        print("Pool pessoal carregado. Digite 'modo' nos bans para alternar: com bônus -> sem bônus -> só pool.")
+        print("Pool pessoal carregado. Digite 'modo' na role para alternar: com bônus -> sem bônus -> só pool.")
     else:
         print("Sem pool pessoal (rode 'python pool.py --riot-id \"Nome#TAG\"' para criar).")
     print("Formato: nomes separados por vírgula, role opcional depois do nome (ex.: 'leona sup, jinx adc').")
-    print("Roles: top, jg, mid, adc, sup. Digite 'sair' nos bans (ou Ctrl+C) para sair.\n")
+    print("Roles: top, jg, mid, adc, sup. Digite 'sair' na role (ou Ctrl+C) para sair.\n")
 
     mode = "bonus" if rec.has_pool else "off"
     last_draft = None
     while True:
-        # Mesma ordem do draft: bans primeiro, depois as escolhas.
-        bans_text = input("Bans: ").strip()
-        if bans_text.lower() == "sair":
+        # Mesma ordem do draft: a role você já sabe no lobby, então ela vem primeiro;
+        # aí aparecem as sugestões de ban, depois os bans e as escolhas.
+        role_text = input("Sua role: ").strip().lower()
+        if role_text == "sair":
             break
-        if bans_text.lower() == "modo":
+        if role_text == "modo":
             if not rec.has_pool:
                 print("  Sem pool pessoal: rode o pool.py primeiro.\n")
                 continue
@@ -347,9 +439,13 @@ def main():
             if last_draft:
                 show(rec, last_draft, mode)  # mostra o último draft de novo, no modo novo
             continue
+        my_role = parse_role(role_text)
+        if not my_role:
+            print("  Role inválida. Use top, jg, mid, adc ou sup (ou 'modo' / 'sair').")
+            continue
 
-        bans = parse_bans(rec, bans_text)
-        my_role = ask_role()
+        print_ban_suggestions(rec, my_role)
+        bans = parse_bans(rec, input("Bans: "))
         allies = parse_team(rec, input("Aliados já escolhidos: "), taken_roles={my_role})
         enemies = parse_team(rec, input("Inimigos já escolhidos: "), taken_roles=set())
         last_draft = (bans, my_role, allies, enemies)

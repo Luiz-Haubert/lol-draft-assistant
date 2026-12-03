@@ -53,7 +53,11 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
         + bônus de conforto (se o campeão é do seu pool)
    ```
    Em log-odds tudo pode ser somado. Pares sem dados contam como neutros.
-4. **Pool pessoal** (`pool.py`): usa os seus pontos de maestria e o seu histórico recente
+4. **Sugestão de bans** (fase de bans, antes de qualquer pick), em duas colunas:
+   - **Contra o seu pool**: oponentes da sua lane que mais prejudicam os campeões que você
+     joga (força do oponente + counter, ponderado pelos seus jogos) × chance de aparecerem;
+   - **Geral (estatística)**: campeões fortes **e** muito escolhidos, sem considerar você.
+5. **Pool pessoal** (`pool.py`): usa os seus pontos de maestria e o seu histórico recente
    (flex e solo/duo) para saber o que você joga e em qual role.
 
 ---
