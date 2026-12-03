@@ -1,18 +1,26 @@
 """Etapa 8: interface web local com Streamlit.
 
-Rode:  streamlit run app.py
+Rode:  streamlit run app.py        (ou dois cliques no draft.bat)
 Abre no navegador em http://localhost:8501 (só no seu PC).
+
+Dois jeitos de usar (chave na barra lateral):
+  - Ao vivo: lê a seleção de campeões do cliente a cada 2 segundos (somente leitura)
+  - Manual:  você escolhe bans, aliados e inimigos nos campos
 
 Como o Streamlit funciona: a cada clique ou escolha, ele roda este arquivo
 INTEIRO de novo, de cima para baixo, e redesenha a página. Por isso o
-Recommender fica em @st.cache_resource: ele é carregado uma vez só e
-reaproveitado, em vez de ler o stats.db a cada clique.
+Recommender fica em @st.cache_resource: ele é carregado uma vez só.
+O modo ao vivo usa um @st.fragment com run_every: só aquele pedaço da página
+roda de novo a cada 2 segundos, sem recarregar o resto.
 """
 import streamlit as st
 
+import lcu
+from live_draft import draft_from_session
 from recommender import MODE_LABEL, ROLES, Recommender, sigmoid
 
 ROLE_NAME = {"TOP": "Top", "JUNGLE": "Jungle", "MIDDLE": "Mid", "BOTTOM": "ADC", "UTILITY": "Suporte"}
+PHASE_NAME = {"PLANNING": "planejamento", "BAN_PICK": "bans e escolhas", "FINALIZATION": "finalização"}
 
 st.set_page_config(page_title="Assistente de draft", layout="wide")
 
@@ -28,9 +36,17 @@ id_of = {name: cid for cid, name in rec.champs.items()}
 
 # ---------------------------------------------------------------- barra lateral
 with st.sidebar:
-    patches, region, matches = rec.meta
-    st.caption(f"Dados: patches {patches} · {region} · {matches:,} partidas".replace(",", "."))
+    live = st.toggle("Ler do cliente ao vivo", value=True,
+                     help="Lê a seleção de campeões do cliente do LoL a cada 2 segundos. Só leitura.")
+    fallback_role = None
+    if live:
+        fallback_role = st.selectbox(
+            "Sua role (só se o cliente não informar)", ROLES, index=None,
+            format_func=ROLE_NAME.get, placeholder="automática",
+            help="Em personalizado/treino o cliente não atribui role.",
+        )
 
+    st.divider()
     if rec.has_pool:
         label = st.radio("Modo", list(MODE_LABEL.values()))
         mode = next(k for k, v in MODE_LABEL.items() if v == label)
@@ -41,53 +57,19 @@ with st.sidebar:
 
     top_n = st.slider("Quantos campeões mostrar", 3, 10, 5)
 
+    st.divider()
+    patches, region, matches = rec.meta
+    st.caption(f"Dados: patches {patches} · {region} · {matches:,} partidas".replace(",", "."))
     # Depois de rodar o aggregate.py ou o pool.py, isto recarrega os dados novos.
     if st.button("Recarregar dados"):
         st.cache_resource.clear()
         st.rerun()
 
-# ---------------------------------------------------------------- entrada do draft
-st.title("Assistente de draft")
 
-ban_names = st.multiselect("Bans", names, placeholder="Escolha os campeões banidos")
-my_role = st.selectbox("Sua role", ROLES, format_func=ROLE_NAME.get)
-
-col_allies, col_enemies = st.columns(2)
-
-allies = []
-with col_allies:
-    st.subheader("Aliados")
-    for role in ROLES:
-        if role == my_role:
-            continue
-        pick = st.selectbox(ROLE_NAME[role], names, index=None, placeholder="—", key=f"ally_{role}")
-        if pick:
-            allies.append((id_of[pick], role))
-
-enemies = []
-with col_enemies:
-    st.subheader("Inimigos")
-    for role in ROLES:
-        pick = st.selectbox(ROLE_NAME[role], names, index=None, placeholder="—", key=f"enemy_{role}")
-        if pick:
-            enemies.append((id_of[pick], role))
-    unknown = st.multiselect("Role desconhecida", names, key="enemy_unknown", placeholder="—",
-                             help="O assistente chuta a role mais provável entre as que sobraram.")
-    if unknown:
-        guessed = rec.assign_roles([id_of[n] for n in unknown], {r for _, r in enemies})
-        enemies += list(guessed.items())
-        st.caption("Assumido: " + ", ".join(f"{rec.name(c)} ({ROLE_NAME[r]})" for c, r in guessed.items()))
-
-# Aviso se o mesmo campeão foi escolhido duas vezes.
-chosen = ban_names + [rec.name(c) for c, _ in allies + enemies]
-repeated = sorted({n for n in chosen if chosen.count(n) > 1})
-if repeated:
-    st.warning("Escolhido mais de uma vez: " + ", ".join(repeated))
-
-# ---------------------------------------------------------------- resultado
-def show_results(container, mode):
-    results = rec.recommend(my_role, allies, enemies, [id_of[n] for n in ban_names], top_n=top_n, mode=mode)
-    container.subheader(MODE_LABEL[mode])
+# ---------------------------------------------------------------- resultado (usado pelos dois modos)
+def show_list(container, my_role, allies, enemies, bans, list_mode):
+    results = rec.recommend(my_role, allies, enemies, bans, top_n=top_n, mode=list_mode)
+    container.subheader(MODE_LABEL[list_mode])
     if not results:
         container.info("Nenhum candidato. No modo 'só o seu pool', talvez você não jogue essa role.")
     for i, r in enumerate(results, 1):
@@ -96,10 +78,94 @@ def show_results(container, mode):
         box.caption(f"base {r.base_wr:.1%} em {r.base_games} jogos · {rec.explain(r)}")
 
 
-st.divider()
-if compare:
-    left, right = st.columns(2)
-    show_results(left, "bonus")
-    show_results(right, "off")
+def show_results(my_role, allies, enemies, bans):
+    if compare:
+        left, right = st.columns(2)
+        show_list(left, my_role, allies, enemies, bans, "bonus")
+        show_list(right, my_role, allies, enemies, bans, "off")
+    else:
+        show_list(st, my_role, allies, enemies, bans, mode)
+
+
+def team_text(team):
+    return ", ".join(f"{rec.name(c)} ({ROLE_NAME[r]})" for c, r in team) or "—"
+
+
+# ---------------------------------------------------------------- modo ao vivo
+@st.fragment(run_every="2s")
+def live_view():
+    client = lcu.find_client()
+    if client is None:
+        st.info("Cliente do LoL não encontrado. Abra o cliente; esta tela atualiza sozinha.")
+        return
+    status, session = lcu.read_session(client)
+    if status == "sem_selecao":
+        st.info("Conectado ao cliente. Esperando a seleção de campeões...")
+        return
+    if status == "erro":
+        st.warning("Não consegui ler o cliente agora. Tentando de novo...")
+        return
+
+    draft = draft_from_session(rec, session, fallback_role)
+    if draft is None:
+        st.warning("O cliente não informou sua role (personalizado/treino?). Escolha a role na barra lateral.")
+        return
+    bans, my_role, allies, enemies = draft
+    phase = (session.get("timer") or {}).get("phase")
+    st.caption(f"🔴 Ao vivo · {PHASE_NAME.get(phase, phase or '?')} · atualiza a cada 2 segundos")
+    st.markdown(
+        f"**Sua role:** {ROLE_NAME[my_role]}  \n"
+        f"**Bans:** {', '.join(rec.name(c) for c in bans) or '—'}  \n"
+        f"**Aliados:** {team_text(allies)}  \n"
+        f"**Inimigos:** {team_text(enemies)}"
+    )
+    st.divider()
+    show_results(my_role, allies, enemies, bans)
+
+
+# ---------------------------------------------------------------- modo manual
+def manual_view():
+    ban_names = st.multiselect("Bans", names, placeholder="Escolha os campeões banidos")
+    my_role = st.selectbox("Sua role", ROLES, format_func=ROLE_NAME.get)
+
+    col_allies, col_enemies = st.columns(2)
+    allies = []
+    with col_allies:
+        st.subheader("Aliados")
+        for role in ROLES:
+            if role == my_role:
+                continue
+            pick = st.selectbox(ROLE_NAME[role], names, index=None, placeholder="—", key=f"ally_{role}")
+            if pick:
+                allies.append((id_of[pick], role))
+
+    enemies = []
+    with col_enemies:
+        st.subheader("Inimigos")
+        for role in ROLES:
+            pick = st.selectbox(ROLE_NAME[role], names, index=None, placeholder="—", key=f"enemy_{role}")
+            if pick:
+                enemies.append((id_of[pick], role))
+        unknown = st.multiselect("Role desconhecida", names, key="enemy_unknown", placeholder="—",
+                                 help="O assistente chuta a role mais provável entre as que sobraram.")
+        if unknown:
+            guessed = rec.assign_roles([id_of[n] for n in unknown], {r for _, r in enemies})
+            enemies += list(guessed.items())
+            st.caption("Assumido: " + team_text(guessed.items()))
+
+    # Aviso se o mesmo campeão foi escolhido duas vezes.
+    chosen = ban_names + [rec.name(c) for c, _ in allies + enemies]
+    repeated = sorted({n for n in chosen if chosen.count(n) > 1})
+    if repeated:
+        st.warning("Escolhido mais de uma vez: " + ", ".join(repeated))
+
+    st.divider()
+    show_results(my_role, allies, enemies, [id_of[n] for n in ban_names])
+
+
+# ---------------------------------------------------------------- página
+st.title("Assistente de draft")
+if live:
+    live_view()
 else:
-    show_results(st, mode)
+    manual_view()
