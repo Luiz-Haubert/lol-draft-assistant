@@ -100,9 +100,21 @@ python pool.py --riot-id "Nome#TAG"    # opcional: seu pool pessoal
 ## Uso no dia a dia
 
 1. Abra o cliente do LoL.
-2. Dê **dois cliques no `draft.bat`**. O assistente abre no navegador em
+2. Dê **dois cliques em `atalhos\draft.bat`**. O assistente abre no navegador em
    <http://localhost:8501>.
 3. Deixe a aba aberta. Em cada seleção de campeões ela se atualiza sozinha (a cada 2 s).
+
+### Atalhos (pasta `atalhos/`)
+
+| Arquivo | O que faz | Pede a key? |
+|---|---|---|
+| `draft.bat` | Abre o assistente no navegador | não |
+| `coletar.bat` | Coleta partidas até você parar e depois recalcula as estatísticas | sim, se não estiver definida |
+| `atualizar.bat` | Rotina de patch novo; pergunta se quer atualizar também o seu pool | só se atualizar o pool |
+
+Dica: clique com o botão direito em um `.bat` → *Enviar para → Área de trabalho (criar atalho)*.
+Para parar o `coletar.bat`: Ctrl+C e responda **N** em "Deseja finalizar o arquivo em lotes?",
+assim as estatísticas são recalculadas antes de fechar.
 
 Na barra lateral:
 - **Ler do cliente ao vivo**: ligado lê o cliente, desligado mostra os campos para digitar
@@ -154,7 +166,7 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `lcu.py` | Leitura do cliente por HTTP (somente GET), usada pelo app |
 | `live_draft.py` | Leitura do cliente por websocket (lcu-driver), no terminal |
 | `app.py` | Interface Streamlit (ao vivo e manual) |
-| `draft.bat` | Abre o app no navegador com dois cliques |
+| `atalhos/*.bat` | Atalhos de dois cliques: abrir o app, coletar, atualizar |
 | `update_patch.py` | Rotina de patch novo |
 
 A pasta `data/` (banco, estatísticas, pool) fica fora do git.

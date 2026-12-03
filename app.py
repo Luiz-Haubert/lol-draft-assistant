@@ -1,6 +1,6 @@
 """Etapa 8: interface web local com Streamlit.
 
-Rode:  streamlit run app.py        (ou dois cliques no draft.bat)
+Rode:  streamlit run app.py        (ou dois cliques em atalhos\draft.bat)
 Abre no navegador em http://localhost:8501 (só no seu PC).
 
 Dois jeitos de usar (chave na barra lateral):
