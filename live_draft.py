@@ -19,6 +19,7 @@ Ctrl+C para sair.
 """
 import argparse
 import json
+import os
 import threading
 import time
 
@@ -196,7 +197,14 @@ def main():
     print(f"Modo: {MODE_LABEL[state['mode']]}. Digite m + Enter para alternar.")
     # daemon=True: a thread morre junto quando você aperta Ctrl+C.
     threading.Thread(target=keyboard_loop, daemon=True).start()
-    connector.start()
+    try:
+        connector.start()
+    except KeyboardInterrupt:
+        pass
+    # O lcu-driver despeja vários erros ao ser interrompido com Ctrl+C (bug conhecido
+    # do encerramento dele). Como só lemos dados, é seguro sair direto sem essa limpeza.
+    print("\nAté mais!")
+    os._exit(0)
 
 
 if __name__ == "__main__":

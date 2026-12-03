@@ -2,3 +2,4 @@ riotwatcher
 requests
 pandas
 lcu-driver
+streamlit
