@@ -19,14 +19,16 @@ import time
 import numpy as np
 import pandas as pd
 
-from config import STATS_DB_FILE
+from config import STATS_DB_FILE, load_params
 from db import connect
 from ddragon import load_champions
 
 # "Jogos fictícios" da suavização bayesiana. Quanto maior, mais jogos reais
-# são necessários para um número se afastar do prior. Vamos ajustar na etapa 5.
-K_BASE = 100   # prior do winrate base = 50%
-K_PAIR = 50    # prior de counter/sinergia = "o que se espera só pelos winrates base"
+# são necessários para um número se afastar do prior. Vêm de data/params.json
+# (ajustados pelo validate.py na etapa 5) ou dos valores iniciais do config.py.
+_PARAMS = load_params()
+K_BASE = _PARAMS["k_base"]   # prior do winrate base = 50%
+K_PAIR = _PARAMS["k_pair"]   # prior de counter/sinergia = "o que se espera só pelos winrates base"
 
 
 def logit(p):
@@ -42,7 +44,14 @@ def sigmoid(x):
 # ---------------------------------------------------------------------------
 # 1) Contagens com SQL (o SQLite faz o trabalho pesado, rápido)
 # ---------------------------------------------------------------------------
-def load_counts(conn, patches, region):
+def default_patches(conn, n=2):
+    """Os n patches mais recentes do banco, ordenados como versão (16.9 < 16.10)."""
+    rows = conn.execute("SELECT DISTINCT patch FROM matches").fetchall()
+    return sorted((r[0] for r in rows), key=lambda v: tuple(map(int, v.split("."))), reverse=True)[:n]
+
+
+def build_participants(conn, patches, region):
+    """Cria a tabela temporária p e retorna quantas partidas ela tem."""
     placeholders = ",".join("?" * len(patches))
     # Tabela temporária só com os participantes que interessam.
     # GLOB 'BR1_*' usa o prefixo do match_id para filtrar a região.
@@ -57,8 +66,12 @@ def load_counts(conn, patches, region):
     """, (*patches, f"{region}_*"))
     conn.execute("CREATE INDEX temp.idx_p ON p(match_id)")
 
-    n_matches = conn.execute("SELECT COUNT(DISTINCT match_id) FROM p").fetchone()[0]
+    return conn.execute("SELECT COUNT(DISTINCT match_id) FROM p").fetchone()[0]
 
+
+def count_tables(conn):
+    """Conta base, counter e sinergia a partir da tabela p (o validate.py tira as
+    partidas de teste de p antes de chamar isto)."""
     base = pd.read_sql("""
         SELECT champ, role, COUNT(*) AS games, SUM(win) AS wins
         FROM p GROUP BY champ, role
@@ -80,22 +93,23 @@ def load_counts(conn, patches, region):
         FROM p a JOIN p b ON a.match_id = b.match_id AND a.team_id = b.team_id AND a.champ != b.champ
         GROUP BY 1, 2, 3, 4
     """, conn)
-    return n_matches, base, counter, synergy
+    return base, counter, synergy
 
 
 # ---------------------------------------------------------------------------
 # 2) Matemática com pandas
 # ---------------------------------------------------------------------------
-def compute_base(base):
+def compute_base(base, k_base=None):
     # Suavização: somamos K_BASE jogos fictícios com 50% de vitória.
     # 3 jogos, 3 vitórias -> (3 + 50) / (3 + 100) = 51%, e não 100%.
+    k_base = K_BASE if k_base is None else k_base
     base["wr_raw"] = base["wins"] / base["games"]
-    base["wr"] = (base["wins"] + K_BASE * 0.5) / (base["games"] + K_BASE)
+    base["wr"] = (base["wins"] + k_base * 0.5) / (base["games"] + k_base)
     base["log_odds"] = logit(base["wr"])
     return base
 
 
-def compute_pairs(pairs, base, mode):
+def compute_pairs(pairs, base, mode, k_pair=None):
     """mode='counter': esperado = força de A - força de B  (um contra o outro)
        mode='synergy': esperado = força de A + força de B  (somam no mesmo time)
 
@@ -110,9 +124,10 @@ def compute_pairs(pairs, base, mode):
     expected = lo_a - lo_b if mode == "counter" else lo_a + lo_b
 
     # Suavização com prior = esperado (e não 50%): com poucos jogos, delta ~ 0.
+    k_pair = K_PAIR if k_pair is None else k_pair
     p_expected = sigmoid(expected)
     pairs["wr_raw"] = pairs["wins"] / pairs["games"]
-    pairs["wr"] = (pairs["wins"] + K_PAIR * p_expected) / (pairs["games"] + K_PAIR)
+    pairs["wr"] = (pairs["wins"] + k_pair * p_expected) / (pairs["games"] + k_pair)
     pairs["expected_wr"] = p_expected
     pairs["delta"] = logit(pairs["wr"]) - expected
     return pairs
@@ -170,14 +185,11 @@ def main():
 
     t0 = time.time()
     conn = connect()
-    patches = args.patches
-    if not patches:
-        rows = conn.execute("SELECT DISTINCT patch FROM matches").fetchall()
-        # Ordena como versão (16.9 < 16.10), não como texto.
-        patches = sorted((r[0] for r in rows), key=lambda v: tuple(map(int, v.split("."))), reverse=True)[:2]
-    print(f"Patches: {patches} | Região: {args.region}")
+    patches = args.patches or default_patches(conn)
+    print(f"Patches: {patches} | Região: {args.region} | K_BASE={K_BASE} K_PAIR={K_PAIR}")
 
-    n_matches, base, counter, synergy = load_counts(conn, patches, args.region)
+    n_matches = build_participants(conn, patches, args.region)
+    base, counter, synergy = count_tables(conn)
     conn.close()
     if n_matches == 0:
         print("Nenhuma partida com esses filtros.")

@@ -3,7 +3,7 @@
 Lê data/stats.db (gerado pelo aggregate.py) e, dado o draft atual,
 dá uma nota para cada campeão que você poderia pegar:
 
-  nota = força base do campeão na sua role
+  nota = W_BASE    * força base do campeão na sua role
        + W_LANE    * counter contra o oponente da sua lane
        + W_COUNTER * counters contra os outros inimigos
        + W_SYNERGY * sinergias com os seus aliados
@@ -28,13 +28,16 @@ import sqlite3
 import unicodedata
 from dataclasses import dataclass, field
 
-from config import POOL_FILE, STATS_DB_FILE
+from config import POOL_FILE, STATS_DB_FILE, load_params
 from ddragon import load_champions
 
-# Pesos de cada tipo de termo. Chute inicial: vamos ajustar na etapa 5.
-W_LANE = 1.0       # o oponente direto importa mais
-W_COUNTER = 0.5    # os outros 4 inimigos
-W_SYNERGY = 0.5    # os 4 aliados
+# Pesos de cada tipo de termo. Vêm de data/params.json (gravado pelo validate.py
+# na etapa 5); sem o arquivo, valem os chutes iniciais do config.py (1.0 / 0.5 / 0.5).
+_PARAMS = load_params()
+W_BASE = _PARAMS["w_base"]        # força base do campeão na role
+W_LANE = _PARAMS["w_lane"]        # o oponente direto
+W_COUNTER = _PARAMS["w_counter"]  # os outros 4 inimigos
+W_SYNERGY = _PARAMS["w_synergy"]  # os 4 aliados
 # Só recomenda campeões que são jogados de verdade na sua role: pelo menos
 # 1% das escolhas daquela role (e no mínimo 30 jogos). Isso corta escolhas
 # fora de função feitas por poucos jogadores (ex.: um one-trick de Hwei adc).
@@ -224,7 +227,7 @@ class Recommender:
             # um pick pouco comum, ele ainda pode aparecer.
             if games < (MIN_CANDIDATE_GAMES if bonus > 0 else min_games):
                 continue
-            rec = Recommendation(champ, base_lo, base_wr, games)
+            rec = Recommendation(champ, W_BASE * base_lo, base_wr, games)
             if bonus:
                 rec.terms.append(Term("pool", None, my_role, bonus, 0, note))
 

@@ -3,6 +3,7 @@
 Tudo que outros arquivos precisam saber (região, caminhos, a key) fica aqui,
 assim você muda num lugar só.
 """
+import json
 import os
 from pathlib import Path
 
@@ -29,6 +30,28 @@ DB_FILE = DATA_DIR / "draft.db"               # partidas brutas (o crawler escre
 STATS_DB_FILE = DATA_DIR / "stats.db"         # estatísticas calculadas (a agregação escreve aqui)
 POOL_FILE = DATA_DIR / "pool.json"            # seu pool pessoal (etapa 6)
 SESSION_DUMP_FILE = DATA_DIR / "last_session.json"  # última sessão do cliente (etapa 7, --dump)
+PARAMS_FILE = DATA_DIR / "params.json"        # pesos ajustados pela validação (etapa 5)
+
+# --- Parâmetros do modelo ---
+# Valores iniciais (chutes). O validate.py procura valores melhores e, com --save,
+# grava em data/params.json; aí o aggregate.py e o recomendador passam a usá-los.
+DEFAULT_PARAMS = {
+    "k_base": 100,     # jogos fictícios na suavização do winrate base
+    "k_pair": 50,      # jogos fictícios na suavização de counter/sinergia
+    "w_base": 1.0,     # peso da força base (abaixo de 1 = os winrates base exageram)
+    "w_lane": 1.0,     # peso do counter contra o oponente de lane
+    "w_counter": 0.5,  # peso dos counters contra os outros inimigos
+    "w_synergy": 0.5,  # peso das sinergias com os aliados
+}
+
+
+def load_params() -> dict:
+    """DEFAULT_PARAMS, com o que estiver em data/params.json por cima."""
+    params = dict(DEFAULT_PARAMS)
+    if PARAMS_FILE.exists():
+        saved = json.loads(PARAMS_FILE.read_text(encoding="utf-8"))
+        params.update({k: v for k, v in saved.items() if k in DEFAULT_PARAMS})
+    return params
 
 
 def get_api_key() -> str:

@@ -46,18 +46,22 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
    que sobra **além** do esperado pelos winrates base, em log-odds.
 3. **Recomendação** (`recommender.py`): para cada campeão possível na sua role,
    ```
-   nota = força base
-        + 1.0 × counter contra o oponente de lane
-        + 0.5 × counters contra os outros inimigos
-        + 0.5 × sinergias com os aliados
+   nota = w_base    × força base
+        + w_lane    × counter contra o oponente de lane
+        + w_counter × counters contra os outros inimigos
+        + w_synergy × sinergias com os aliados
         + bônus de conforto (se o campeão é do seu pool)
    ```
-   Em log-odds tudo pode ser somado. Pares sem dados contam como neutros.
+   Em log-odds tudo pode ser somado. Pares sem dados contam como neutros. Os pesos e os K
+   da suavização vêm de `data/params.json`, escolhidos pela validação (abaixo).
 4. **Sugestão de bans** (fase de bans, antes de qualquer pick), em duas colunas:
    - **Contra o seu pool**: oponentes da sua lane que mais prejudicam os campeões que você
      joga (força do oponente + counter, ponderado pelos seus jogos) × chance de aparecerem;
    - **Geral (estatística)**: campeões fortes **e** muito escolhidos, sem considerar você.
-5. **Pool pessoal** (`pool.py`): usa os seus pontos de maestria e o seu histórico recente
+5. **Validação** (`validate.py`): esconde partidas, calcula as estatísticas sem elas e mede
+   se o modelo prevê o vencedor. Testa milhares de combinações de pesos e K com validação
+   cruzada em 5 partes e dá a nota final num grupo de teste fixo que não participou da escolha.
+6. **Pool pessoal** (`pool.py`): usa os seus pontos de maestria e o seu histórico recente
    (flex e solo/duo) para saber o que você joga e em qual role.
 
 ---
@@ -146,6 +150,7 @@ python recommender.py             # entrada manual
 | Depois de coletar bastante | `python aggregate.py` e **Recarregar dados** no app | não |
 | Saiu patch novo (a cada ~2 semanas) | `python update_patch.py` e depois o crawler | não |
 | Seu pool mudou | `python pool.py` | sim |
+| Reajustar os pesos (patch novo, muito mais dados) | `python validate.py --save` e depois `python aggregate.py` | não |
 | Ver como está o banco | `python check_db.py` | não |
 
 `update_patch.py` atualiza o Data Dragon, libera os jogadores para o crawler buscar as
@@ -165,6 +170,7 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `crawler.py` | Coleta retomável, com tratamento de rate limit e revezamento entre tiers |
 | `check_db.py` | Resumo do banco de partidas |
 | `aggregate.py` | Base, counters e sinergias com suavização bayesiana → `data/stats.db` |
+| `validate.py` | Validação cruzada, métricas e ajuste dos pesos → `data/params.json` |
 | `recommender.py` | Cálculo da nota, explicações e CLI manual |
 | `pool.py` | Pool pessoal (maestria + histórico) → `data/pool.json` |
 | `lcu.py` | Leitura do cliente por HTTP (somente GET), usada pelo app |
@@ -184,8 +190,15 @@ A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 - **Viés de seleção**: um jogador que só joga um campeão (one-trick) pode inflar o winrate
   desse campeão. Isso dilui com mais jogadores na coleta.
 - **A "nota" compara candidatos entre si**: ela não é a chance real de vencer a partida.
-- **Pesos ainda não calibrados**: os pesos (1.0 / 0.5 / 0.5), os K da suavização e o bônus
-  do pool são chutes iniciais. A etapa 5 vai ajustá-los com validação.
+- **O draft explica pouco do resultado**: na validação (22 mil partidas, patch 16.23), o
+  modelo ajustado acertou ~53,6% dos vencedores no teste, contra ~52% de só apostar no lado
+  que mais vence. É o esperado: habilidade, execução e sorte pesam muito mais que o draft.
+  Os chutes iniciais de peso eram piores que uma moeda (log loss 0,715 contra 0,693).
+- **Counters fora da lane e sinergias quase não ajudam** com este volume de dados: a
+  validação deu peso 0 aos outros counters e 0,25 às sinergias. O counter de lane é o que
+  mais acrescenta, com suavização forte (K = 1600).
+- **Bônus do pool ainda é chute**: ele não entra na validação (que usa partidas de outros
+  jogadores).
 - **Rate limit**: a key de desenvolvimento permite 100 requisições a cada 2 minutos, o que
   dá cerca de 2 a 3 mil partidas por hora.
 
@@ -197,7 +210,7 @@ A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 2. ~~Crawler~~
 3. ~~Agregação com suavização bayesiana~~
 4. ~~Recomendador CLI~~
-5. Validação: separar partidas de teste, medir a acurácia e ajustar os pesos e o bônus do pool
+5. ~~Validação: separar partidas de teste, medir a acurácia e ajustar os pesos~~ (falta o bônus do pool)
 6. ~~Pool pessoal (maestria + histórico)~~
 7. ~~Leitura do draft ao vivo pelo cliente (LCU, somente leitura)~~
 8. ~~Interface Streamlit e atualização por patch~~
