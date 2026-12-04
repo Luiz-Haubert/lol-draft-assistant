@@ -44,11 +44,17 @@ W_SYNERGY = _PARAMS["w_synergy"]  # os 4 aliados
 MIN_PICK_RATE = 0.01
 MIN_CANDIDATE_GAMES = 30
 
-# Bônus de conforto (etapa 6), em log-odds. Jogadores costumam ganhar mais
-# com campeões que dominam; 0.20 é ~+5 pontos percentuais perto de 50%.
-POOL_STRONG_BONUS = 0.20   # 3+ jogos recentes com esse campeão nessa role
-POOL_LIGHT_BONUS = 0.10    # 1-2 jogos recentes, ou muita maestria numa role comum do campeão
-POOL_MASTERY_MIN = 100_000
+# Bônus de conforto (etapas 6 e 5), em log-odds. Quem joga um campeão pela 1ª vez
+# costuma ganhar bem menos; o winrate sobe rápido nos primeiros jogos e depois
+# estabiliza. Por isso o bônus é uma curva que cresce e satura:
+#     bônus = POOL_MAX_BONUS * jogos / (jogos + POOL_HALF_GAMES)
+#   1 jogo -> 0.04 (~+1 p.p.)   5 jogos -> 0.125 (~+3 p.p.)   20 jogos -> 0.20 (~+5 p.p.)
+# Ainda é uma estimativa (a validação usa partidas de outros jogadores, não as suas).
+POOL_MAX_BONUS = 0.25      # teto, para quem joga muito o campeão
+POOL_HALF_GAMES = 5        # com 5 jogos você tem metade do teto
+# Maestria vira "jogos equivalentes" (100k pontos ~ 10 jogos), mas só conta numa
+# role comum do campeão: maestria de Lux não diz nada sobre Lux jungle.
+MASTERY_PER_GAME = 10_000
 MAIN_ROLE_SHARE = 0.25     # "role comum" = pelo menos 25% dos jogos do campeão são nela
 
 MODE_LABEL = {"bonus": "com bônus do seu pool", "off": "sem bônus (visão geral)", "only": "só o seu pool"}
@@ -161,17 +167,19 @@ class Recommender:
         """Quanto você domina esse campeão nessa role. Retorna (bônus em log-odds, explicação)."""
         games, _ = self.pool_history.get((champ, role), (0, 0))
         points = self.pool_mastery.get(champ, 0)
-        mastery_txt = f", {points // 1000}k de maestria" if points >= 1000 else ""
-        if games >= 3:
-            return POOL_STRONG_BONUS, f"{games} jogos recentes nessa role{mastery_txt}"
-        if games >= 1:
-            return POOL_LIGHT_BONUS, f"{games} jogo(s) recente(s) nessa role{mastery_txt}"
-        # Sem jogos recentes: vale a maestria, mas só se essa role é comum para o campeão
-        # (maestria alta de Lux não deve virar bônus para Lux jungle).
         share = self.base.get((champ, role), (0, 0, 0))[2] / max(self.champ_games.get(champ, 0), 1)
-        if points >= POOL_MASTERY_MIN and share >= MAIN_ROLE_SHARE:
-            return POOL_LIGHT_BONUS, f"{points // 1000}k de maestria"
-        return 0.0, ""
+        mastery_games = points / MASTERY_PER_GAME if share >= MAIN_ROLE_SHARE else 0.0
+        # Vale a maior das duas evidências (somar contaria os mesmos jogos duas vezes).
+        experience = max(games, mastery_games)
+        if experience < 1:
+            return 0.0, ""
+        bonus = POOL_MAX_BONUS * experience / (experience + POOL_HALF_GAMES)
+        parts = []
+        if games:
+            parts.append(f"{games} jogo(s) recente(s) nessa role")
+        if points >= 1000:
+            parts.append(f"{points // 1000}k de maestria")
+        return bonus, ", ".join(parts)
 
     # ------------------------------------------------------------- entrada
     def find_champion(self, text: str):
@@ -270,11 +278,13 @@ class Recommender:
 
     def my_pool_in_role(self, role):
         """{championId: peso} dos campeões do seu pool nessa role.
-        Peso = jogos recentes nessa role (no mínimo 1, para quem só tem maestria)."""
+        Peso = o bônus de conforto (quanto mais você joga, mais o campeão pesa)."""
         pool = {}
         for (champ, r) in self.base:
-            if r == role and self.comfort(champ, role)[0] > 0:
-                pool[champ] = max(self.pool_history.get((champ, role), (0, 0))[0], 1)
+            if r == role:
+                bonus = self.comfort(champ, role)[0]
+                if bonus > 0:
+                    pool[champ] = bonus
         return pool
 
     def suggest_bans(self, my_role, unavailable=(), top_n=5):
@@ -287,10 +297,12 @@ class Recommender:
         Geral:    prejuízo = força base dele (log-odds), somando as roles em que é jogado.
         Seu pool: prejuízo = força base dele na SUA lane - counter dos seus campeões contra ele,
                   em média ponderada pelos seus jogos (o campeão que você mais joga pesa mais).
-        Campeões do seu pool nunca são sugeridos (você não vai querer banir seu main).
+        Campeões que você joga de verdade nunca são sugeridos (você não vai querer banir seu main).
         """
         pool = self.my_pool_in_role(my_role) if self.has_pool else {}
-        skip = set(unavailable) | set(pool)
+        # Não sugere banir o que você joga de verdade (5+ jogos equivalentes = metade do teto).
+        mains = {c for c, bonus in pool.items() if bonus >= POOL_MAX_BONUS / 2}
+        skip = set(unavailable) | mains
 
         # --- Geral
         general = {}
@@ -323,7 +335,8 @@ class Recommender:
                 per_champ = []
                 for mine, weight in pool.items():
                     delta, _ = self.counter.get((mine, my_role, champ, my_role), (0.0, 0))
-                    per_champ.append((lo_b - delta, mine, weight))  # log-odds que o seu campeão perde
+                    # log-odds que o seu campeão perde (mesmos pesos da nota)
+                    per_champ.append((W_BASE * lo_b - W_LANE * delta, mine, weight))
                 harm = sum(h * w for h, _, w in per_champ) / total_weight
                 if harm <= 0:
                     continue  # na média ele é bom para você: não banir

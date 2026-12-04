@@ -62,7 +62,10 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
    se o modelo prevê o vencedor. Testa milhares de combinações de pesos e K com validação
    cruzada em 5 partes e dá a nota final num grupo de teste fixo que não participou da escolha.
 6. **Pool pessoal** (`pool.py`): usa os seus pontos de maestria e o seu histórico recente
-   (flex e solo/duo) para saber o que você joga e em qual role.
+   (até 300 partidas por fila, flex e solo/duo) para saber o que você joga e em qual role.
+   O bônus de conforto cresce com a experiência e satura: 1 jogo ≈ +1 p.p., 5 jogos ≈ +3,
+   20+ jogos ≈ +5. A maestria conta como jogos equivalentes (100 mil pontos ≈ 10 jogos), só
+   nas roles comuns do campeão.
 
 ---
 
@@ -197,8 +200,9 @@ A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 - **Counters fora da lane e sinergias quase não ajudam** com este volume de dados: a
   validação deu peso 0 aos outros counters e 0,25 às sinergias. O counter de lane é o que
   mais acrescenta, com suavização forte (K = 1600).
-- **Bônus do pool ainda é chute**: ele não entra na validação (que usa partidas de outros
-  jogadores).
+- **Bônus do pool é uma estimativa**: a curva segue o padrão conhecido de "winrate sobe nos
+  primeiros jogos com um campeão", mas não é validada com os seus dados (a validação usa
+  partidas de outros jogadores).
 - **Rate limit**: a key de desenvolvimento permite 100 requisições a cada 2 minutos, o que
   dá cerca de 2 a 3 mil partidas por hora.
 
@@ -210,7 +214,7 @@ A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 2. ~~Crawler~~
 3. ~~Agregação com suavização bayesiana~~
 4. ~~Recomendador CLI~~
-5. ~~Validação: separar partidas de teste, medir a acurácia e ajustar os pesos~~ (falta o bônus do pool)
+5. ~~Validação: separar partidas de teste, medir a acurácia e ajustar os pesos~~ e curva do bônus do pool
 6. ~~Pool pessoal (maestria + histórico)~~
 7. ~~Leitura do draft ao vivo pelo cliente (LCU, somente leitura)~~
 8. ~~Interface Streamlit e atualização por patch~~

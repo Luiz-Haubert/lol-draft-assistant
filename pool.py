@@ -11,8 +11,11 @@ Salva em data/pool.json (fica fora do git, como todo o data/).
 Rode (na primeira vez):  python pool.py --riot-id "SeuNome#BR1"
 Para atualizar depois:   python pool.py          (lembra o Riot ID salvo)
 
-Custa até ~100 requisições por fila na rota 'americas', a mesma do crawler: se ele
-estiver rodando, os dois dividem o limite e cada um fica mais lento por alguns minutos.
+Mais partidas:           python pool.py --matches 500 --queues flex
+
+Custa 1 requisição por partida (padrão: até 300 por fila) na rota 'americas'.
+Com o limite de 100 a cada 2 minutos, 400 partidas levam uns 8 minutos. Se o
+crawler estiver rodando, os dois dividem o limite e ficam mais lentos.
 """
 import argparse
 import json
@@ -40,8 +43,16 @@ def fetch_history(lol, puuid, n_matches, queues):
     """{championId: {role: [jogos, vitórias]}} das suas últimas ranqueadas nas filas pedidas."""
     ids = []
     for queue_name in queues:
-        found = call_api(lol.match.matchlist_by_puuid, REGION, puuid,
-                         queue=QUEUES[queue_name], count=n_matches) or []
+        # A API devolve no máximo 100 ids por chamada: pedimos em "páginas" de 100
+        # (start=0, 100, 200...) até ter n_matches ou acabar o histórico.
+        found = []
+        while len(found) < n_matches:
+            count = min(100, n_matches - len(found))
+            page = call_api(lol.match.matchlist_by_puuid, REGION, puuid,
+                            queue=QUEUES[queue_name], start=len(found), count=count) or []
+            found += page
+            if len(page) < count:
+                break  # não há mais partidas nessa fila
         print(f"{queue_name}: {len(found)} partidas encontradas")
         ids += found
     print(f"Lendo {len(ids)} partidas do seu histórico...")
@@ -86,7 +97,8 @@ def print_summary(pool):
 def main():
     parser = argparse.ArgumentParser(description="Monta o seu pool pessoal.")
     parser.add_argument("--riot-id", help='ex.: "Nome#BR1" (só na primeira vez)')
-    parser.add_argument("--matches", type=int, default=100, help="quantas partidas recentes ler POR FILA (máx. 100)")
+    parser.add_argument("--matches", type=int, default=300,
+                        help="quantas partidas recentes ler POR FILA (padrão 300)")
     parser.add_argument("--queues", nargs="+", choices=list(QUEUES), default=["flex", "solo"],
                         help="filas do seu histórico (padrão: flex solo)")
     args = parser.parse_args()
@@ -109,7 +121,7 @@ def main():
 
         lol = LolWatcher(key)
         masteries = call_api(lol.champion_mastery.by_puuid, PLATFORM, puuid) or []
-        history = fetch_history(lol, puuid, min(args.matches, 100), args.queues)
+        history = fetch_history(lol, puuid, args.matches, args.queues)
     except KeyExpired:
         print("Key inválida ou expirada. Gere outra e defina $env:RIOT_API_KEY.")
         return
