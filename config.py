@@ -63,4 +63,5 @@ def get_api_key() -> str:
             "No PowerShell rode:  $env:RIOT_API_KEY = \"RGAPI-...\"\n"
             "(vale só para aquela janela do terminal)"
         )
-    return key.strip()
+    # Tira espaços e aspas: no .bat é fácil colar "RGAPI-..." com as aspas junto.
+    return key.strip().strip('"\'').strip()

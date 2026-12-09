@@ -36,7 +36,18 @@ MIN_DURATION = 5 * 60  # partidas com menos de 5 min são remakes
 
 
 class KeyExpired(Exception):
-    """Erro 401/403: a key expirou ou é inválida. Não adianta tentar de novo."""
+    """Erro 401/403: a Riot recusou o pedido. Não adianta tentar de novo.
+
+    Normalmente é key vencida, mas 403 também aparece quando UM endpoint está
+    bloqueado ou mudou. Por isso a mensagem mostra qual endpoint falhou e o que
+    a Riot respondeu. (A key vai num cabeçalho, não na URL: dá para mostrar a URL.)
+    """
+
+    def __init__(self, err):
+        response = err.response
+        endpoint = response.url.split("?")[0]
+        body = (response.text or "").strip()[:200]
+        super().__init__(f"{response.status_code} em {endpoint}\n  resposta da Riot: {body or '(vazia)'}")
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +66,7 @@ def call_api(func, *args, **kwargs):
         except ApiError as err:
             status = err.response.status_code
             if status in (401, 403):
-                raise KeyExpired() from err
+                raise KeyExpired(err) from err
             if status == 404:
                 return None  # não existe (ex.: partida apagada) -> só pula
             if status == 429 or status >= 500:
@@ -268,8 +279,10 @@ def main():
 
     except KeyboardInterrupt:
         print("\nParado pelo usuário. Rode de novo para continuar de onde parou.")
-    except KeyExpired:
-        print("\nKey inválida ou expirada (401/403). Gere outra no site, defina $env:RIOT_API_KEY e rode de novo.")
+    except KeyExpired as err:
+        print(f"\nA Riot recusou o pedido: {err}")
+        print("Se for key vencida: gere outra no site e defina $env:RIOT_API_KEY.")
+        print("Se resetar a key não resolver: rode python test_key.py para ver qual endpoint falha.")
     finally:
         print(f"Total no banco: {count_matches(conn)} partidas.")
         conn.close()

@@ -122,8 +122,9 @@ def main():
         lol = LolWatcher(key)
         masteries = call_api(lol.champion_mastery.by_puuid, PLATFORM, puuid) or []
         history = fetch_history(lol, puuid, args.matches, args.queues)
-    except KeyExpired:
-        print("Key inválida ou expirada. Gere outra e defina $env:RIOT_API_KEY.")
+    except KeyExpired as err:
+        print(f"A Riot recusou o pedido: {err}")
+        print("Se resetar a key não resolver: rode python test_key.py para ver qual endpoint falha.")
         return
 
     pool = {
