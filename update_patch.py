@@ -47,6 +47,27 @@ def release_players(reseed: bool) -> int:
     return released
 
 
+def check_patch(force=False, reseed=False) -> bool:
+    """Passos 1 e 2: Data Dragon e, se o patch mudou (ou force), libera os jogadores.
+    Retorna True se saiu patch novo. Também usado pelo manutencao.py."""
+    print("1) Data Dragon")
+    old = saved_patch()
+    ddragon.main()
+    new = ddragon.load_patch()
+    changed = old != new
+    print(f"   Patch novo: {old} -> {new}" if changed else f"   Continua no patch {new}.")
+
+    print("\n2) Jogadores")
+    if changed or force:
+        released = release_players(reseed)
+        print(f"   {released} jogadores liberados para o crawler visitar de novo.")
+        if reseed:
+            print("   Ligas serão buscadas de novo a partir da página 1.")
+    else:
+        print("   Nada a fazer (use --force para liberar mesmo assim).")
+    return changed
+
+
 def run_script(name: str, *script_args):
     """Roda outro script do projeto com o mesmo Python (o da .venv)."""
     subprocess.run([sys.executable, name, *script_args], cwd=BASE_DIR, check=True)
@@ -62,21 +83,7 @@ def main():
     # aparecer depois das do aggregate.py (o Python segura o texto num buffer).
     sys.stdout.reconfigure(line_buffering=True)
 
-    print("1) Data Dragon")
-    old = saved_patch()
-    ddragon.main()
-    new = ddragon.load_patch()
-    changed = old != new
-    print(f"   Patch novo: {old} -> {new}" if changed else f"   Continua no patch {new}.")
-
-    print("\n2) Jogadores")
-    if changed or args.force:
-        released = release_players(args.reseed)
-        print(f"   {released} jogadores liberados para o crawler visitar de novo.")
-        if args.reseed:
-            print("   Ligas serão buscadas de novo a partir da página 1.")
-    else:
-        print("   Nada a fazer (use --force para liberar mesmo assim).")
+    check_patch(force=args.force, reseed=args.reseed)
 
     print("\n3) Estatísticas")
     run_script("aggregate.py")

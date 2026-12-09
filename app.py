@@ -1,4 +1,4 @@
-"""Etapa 8: interface web local com Streamlit.
+r"""Etapa 8: interface web local com Streamlit.
 
 Rode:  streamlit run app.py        (ou dois cliques em atalhos\draft.bat)
 Abre no navegador em http://localhost:8501 (só no seu PC).
@@ -11,11 +11,13 @@ Como o Streamlit funciona: a cada clique ou escolha, ele roda este arquivo
 INTEIRO de novo, de cima para baixo, e redesenha a página. Por isso o
 Recommender fica em @st.cache_resource: ele é carregado uma vez só.
 O modo ao vivo usa um @st.fragment com run_every: só aquele pedaço da página
-roda de novo a cada 2 segundos, sem recarregar o resto.
+roda de novo a cada 2 segundos, sem recarregar o resto. Outro fragment (watch_data)
+confere a cada 5 segundos se os arquivos de dados mudaram e, se sim, recarrega.
 """
 import streamlit as st
 
 import lcu
+from config import PARAMS_FILE, POOL_FILE, STATS_DB_FILE
 from live_draft import draft_from_session
 from recommender import MODE_LABEL, ROLES, Recommender, sigmoid
 
@@ -25,12 +27,21 @@ PHASE_NAME = {"PLANNING": "planejamento", "BAN_PICK": "bans e escolhas", "FINALI
 st.set_page_config(page_title="Assistente de draft", layout="wide")
 
 
-@st.cache_resource
-def get_recommender():
+def data_stamp():
+    """Data de modificação dos arquivos de dados. Muda quando o aggregate.py,
+    o pool.py ou o validate.py gravam algo novo."""
+    return tuple(f.stat().st_mtime if f.exists() else 0 for f in (STATS_DB_FILE, POOL_FILE, PARAMS_FILE))
+
+
+# O cache guarda um Recommender por "carimbo": com arquivos novos, o carimbo muda
+# e um Recommender novo é carregado. max_entries=1 descarta o antigo da memória.
+@st.cache_resource(max_entries=1)
+def get_recommender(stamp):
     return Recommender()
 
 
-rec = get_recommender()
+stamp = data_stamp()
+rec = get_recommender(stamp)
 names = sorted(rec.champs.values())
 id_of = {name: cid for cid, name in rec.champs.items()}
 
@@ -60,7 +71,8 @@ with st.sidebar:
     st.divider()
     patches, region, matches = rec.meta
     st.caption(f"Dados: patches {patches} · {region} · {matches:,} partidas".replace(",", "."))
-    # Depois de rodar o aggregate.py ou o pool.py, isto recarrega os dados novos.
+    # Os dados recarregam sozinhos quando os arquivos mudam (ver watch_data);
+    # o botão fica como reserva.
     if st.button("Recarregar dados"):
         st.cache_resource.clear()
         st.rerun()
@@ -193,9 +205,20 @@ def manual_view():
     show_results(my_role, allies, enemies, ban_ids)
 
 
+# ---------------------------------------------------------------- recarregar sozinho
+@st.fragment(run_every="5s")
+def watch_data():
+    """Invisível: a cada 5 s confere se os arquivos de dados mudaram. Se mudaram
+    (o coletar.bat terminou, por exemplo), roda a página inteira de novo, e aí o
+    get_recommender recebe um carimbo novo e carrega os dados novos."""
+    if data_stamp() != stamp:
+        st.rerun()
+
+
 # ---------------------------------------------------------------- página
 st.title("Assistente de draft")
 if live:
     live_view()
 else:
     manual_view()
+watch_data()

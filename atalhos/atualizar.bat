@@ -29,5 +29,5 @@ echo.
 
 echo.
 echo Se saiu patch novo, rode o coletar.bat para juntar partidas do patch.
-echo Se o assistente estiver aberto no navegador, clique em "Recarregar dados".
+echo Se o assistente estiver aberto no navegador, ele recarrega sozinho.
 pause

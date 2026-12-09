@@ -275,7 +275,11 @@ def main():
     params.update({f"w_{name}": w for name, w in zip(FEATURES, best_w)})
     print(f"\nParâmetros escolhidos: {params}   ({time.time() - t0:.0f}s no total)")
     if args.save:
-        PARAMS_FILE.write_text(json.dumps(params, indent=2), encoding="utf-8")
+        # Anota com que dados a validação foi feita: o manutencao.py usa isso para
+        # decidir quando vale validar de novo.
+        saved = dict(params, validated_patches=patches, validated_matches=n_total,
+                     validated_at=int(time.time()))
+        PARAMS_FILE.write_text(json.dumps(saved, indent=2), encoding="utf-8")
         print(f"Gravado em {PARAMS_FILE}. Agora rode: python aggregate.py  (e 'Recarregar dados' no app)")
     else:
         print("Nada foi gravado. Para usar estes valores: python validate.py --save")

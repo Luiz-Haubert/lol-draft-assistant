@@ -1,8 +1,9 @@
 @echo off
 chcp 65001 >nul
-rem Coleta partidas (crawler) e, no fim, recalcula as estatísticas.
+rem Coleta partidas (crawler) e, no fim, faz a manutenção automática:
+rem confere o patch, revalida os pesos se valer a pena e recalcula as estatísticas.
 rem Pode deixar rodando à noite. Para parar: Ctrl+C e depois responda N
-rem para "Deseja finalizar o arquivo em lotes?", assim as estatísticas são recalculadas.
+rem para "Deseja finalizar o arquivo em lotes?", assim a manutenção roda.
 
 cd /d "%~dp0.."
 title Coletando partidas
@@ -20,16 +21,17 @@ if "%RIOT_API_KEY%"=="" (
 )
 
 echo.
+echo Conferindo se saiu patch novo...
+".venv\Scripts\python.exe" manutencao.py --antes
+
+echo.
 echo Coletando... a coleta continua de onde parou da última vez.
-echo Para parar: Ctrl+C, depois responda N para recalcular as estatísticas.
+echo Para parar: Ctrl+C, depois responda N para rodar a manutenção.
 echo.
 rem Meta bem alta: roda até você parar (ou até a key vencer).
 ".venv\Scripts\python.exe" crawler.py --target 10000000
 
 echo.
-echo Recalculando as estatísticas...
-".venv\Scripts\python.exe" aggregate.py
-
-echo.
-echo Pronto. Se o assistente estiver aberto no navegador, clique em "Recarregar dados".
+echo Manutenção: patch, pesos (se precisar) e estatísticas...
+".venv\Scripts\python.exe" manutencao.py
 pause

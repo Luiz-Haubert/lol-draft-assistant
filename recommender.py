@@ -31,13 +31,9 @@ from dataclasses import dataclass, field
 from config import POOL_FILE, STATS_DB_FILE, load_params
 from ddragon import load_champions
 
-# Pesos de cada tipo de termo. Vêm de data/params.json (gravado pelo validate.py
-# na etapa 5); sem o arquivo, valem os chutes iniciais do config.py (1.0 / 0.5 / 0.5).
-_PARAMS = load_params()
-W_BASE = _PARAMS["w_base"]        # força base do campeão na role
-W_LANE = _PARAMS["w_lane"]        # o oponente direto
-W_COUNTER = _PARAMS["w_counter"]  # os outros 4 inimigos
-W_SYNERGY = _PARAMS["w_synergy"]  # os 4 aliados
+# Os pesos (W_BASE, W_LANE, W_COUNTER, W_SYNERGY) vêm de data/params.json, gravado
+# pelo validate.py (etapa 5); sem o arquivo, valem os chutes iniciais do config.py.
+# São lidos a cada Recommender() novo (self.w), assim o app pega pesos novos ao recarregar.
 # Só recomenda campeões que são jogados de verdade na sua role: pelo menos
 # 1% das escolhas daquela role (e no mínimo 30 jogos). Isso corta escolhas
 # fora de função feitas por poucos jogadores (ex.: um one-trick de Hwei adc).
@@ -118,6 +114,7 @@ class Recommender:
     def __init__(self):
         self.champs = load_champions()                          # id -> nome
         self.by_norm = {normalize(n): cid for cid, n in self.champs.items()}
+        self.w = load_params()  # pesos: self.w["w_base"], self.w["w_lane"]...
         self._load_stats()
         self._load_pool()
 
@@ -235,18 +232,18 @@ class Recommender:
             # um pick pouco comum, ele ainda pode aparecer.
             if games < (MIN_CANDIDATE_GAMES if bonus > 0 else min_games):
                 continue
-            rec = Recommendation(champ, W_BASE * base_lo, base_wr, games)
+            rec = Recommendation(champ, self.w["w_base"] * base_lo, base_wr, games)
             if bonus:
                 rec.terms.append(Term("pool", None, my_role, bonus, 0, note))
 
             for enemy, enemy_role in enemies:
                 d, g = self.counter.get((champ, my_role, enemy, enemy_role), (0.0, 0))
-                weight = W_LANE if enemy_role == my_role else W_COUNTER
+                weight = self.w["w_lane"] if enemy_role == my_role else self.w["w_counter"]
                 rec.terms.append(Term("vs", enemy, enemy_role, weight * d, g))
 
             for ally, ally_role in allies:
                 d, g = self.synergy.get((champ, my_role, ally, ally_role), (0.0, 0))
-                rec.terms.append(Term("com", ally, ally_role, W_SYNERGY * d, g))
+                rec.terms.append(Term("com", ally, ally_role, self.w["w_synergy"] * d, g))
 
             rec.score += sum(t.value for t in rec.terms)
             results.append(rec)
@@ -336,7 +333,7 @@ class Recommender:
                 for mine, weight in pool.items():
                     delta, _ = self.counter.get((mine, my_role, champ, my_role), (0.0, 0))
                     # log-odds que o seu campeão perde (mesmos pesos da nota)
-                    per_champ.append((W_BASE * lo_b - W_LANE * delta, mine, weight))
+                    per_champ.append((self.w["w_base"] * lo_b - self.w["w_lane"] * delta, mine, weight))
                 harm = sum(h * w for h, _, w in per_champ) / total_weight
                 if harm <= 0:
                     continue  # na média ele é bom para você: não banir

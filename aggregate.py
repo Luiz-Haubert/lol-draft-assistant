@@ -13,6 +13,7 @@ Rode:  python aggregate.py                      (2 patches mais recentes, BR1)
        python aggregate.py --patches 16.23      (só um patch)
 """
 import argparse
+import os
 import sqlite3
 import time
 
@@ -137,7 +138,12 @@ def compute_pairs(pairs, base, mode, k_pair=None):
 # 3) Gravar e resumir
 # ---------------------------------------------------------------------------
 def save(n_matches, patches, region, base, counter, synergy):
-    out = sqlite3.connect(STATS_DB_FILE)
+    # Grava num arquivo temporário e só no fim troca pelo stats.db de verdade.
+    # Assim o app (que recarrega sozinho quando o arquivo muda) nunca lê um
+    # banco pela metade.
+    tmp = STATS_DB_FILE.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    out = sqlite3.connect(tmp)
     base.to_sql("base_stats", out, if_exists="replace", index=False)
     counter.to_sql("counter_stats", out, if_exists="replace", index=False)
     synergy.to_sql("synergy_stats", out, if_exists="replace", index=False)
@@ -150,6 +156,15 @@ def save(n_matches, patches, region, base, counter, synergy):
     out.execute("CREATE INDEX idx_synergy ON synergy_stats(champ_b, role_b)")
     out.commit()
     out.close()
+    # No Windows a troca falha se outro programa está lendo o arquivo naquele
+    # instante (o app lê por menos de 1 s): tenta de novo algumas vezes.
+    for attempt in range(10):
+        try:
+            os.replace(tmp, STATS_DB_FILE)
+            return
+        except PermissionError:
+            time.sleep(1)
+    raise RuntimeError(f"Não consegui substituir {STATS_DB_FILE.name}: feche o que estiver usando o arquivo.")
 
 
 def summary(n_matches, base, counter, synergy):

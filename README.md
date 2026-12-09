@@ -120,12 +120,26 @@ python pool.py --riot-id "Nome#TAG"    # opcional: seu pool pessoal
 | Arquivo | O que faz | Pede a key? |
 |---|---|---|
 | `draft.bat` | Abre o assistente no navegador | não |
-| `coletar.bat` | Coleta partidas até você parar e depois recalcula as estatísticas | sim, se não estiver definida |
+| `coletar.bat` | Confere o patch, coleta partidas até você parar e depois faz a manutenção automática | sim, se não estiver definida |
 | `atualizar.bat` | Rotina de patch novo; pergunta se quer atualizar também o seu pool | só se atualizar o pool |
 
 Dica: clique com o botão direito em um `.bat` → *Enviar para → Área de trabalho (criar atalho)*.
 Para parar o `coletar.bat`: Ctrl+C e responda **N** em "Deseja finalizar o arquivo em lotes?",
-assim as estatísticas são recalculadas antes de fechar.
+assim a manutenção roda antes de fechar.
+
+### Manutenção automática
+
+O `coletar.bat` chama o `manutencao.py`, que cuida sozinho de:
+- **antes de coletar**: conferir se saiu patch novo e, se saiu, liberar os jogadores para o
+  crawler buscar as partidas do patch (o mesmo que o `atualizar.bat` faz);
+- **depois de coletar**: revalidar os pesos **quando vale a pena** (o patch mais recente
+  já tem 20 mil partidas e os patches mudaram ou as partidas cresceram 50% desde a última
+  validação) e recalcular as estatísticas.
+
+O app percebe quando os dados mudam e **recarrega sozinho** em até 5 segundos.
+
+A única parte manual é colar a key, que vence a cada 24 h. Para tirar até isso, peça uma
+**Personal API Key** em developer.riotgames.com (*Register Product*): ela não vence.
 
 Na barra lateral:
 - **Ler do cliente ao vivo**: ligado lê o cliente, desligado mostra os campos para digitar
@@ -133,7 +147,7 @@ Na barra lateral:
 - **Sua role (só se o cliente não informar)**: para personalizado e modo treino;
 - **Modo**: com bônus do seu pool / sem bônus / só o seu pool;
 - **Comparar com e sem bônus lado a lado**;
-- **Recarregar dados**: depois de rodar `aggregate.py` ou `pool.py`.
+- **Recarregar dados**: reserva; o app já recarrega sozinho quando os dados mudam.
 
 Preferir o terminal:
 
@@ -149,11 +163,11 @@ python recommender.py             # entrada manual
 
 | Quando | Comando | Precisa de key? |
 |---|---|---|
-| Para ter mais dados (deixe rodando à noite) | `python crawler.py --target 100000` | sim |
-| Depois de coletar bastante | `python aggregate.py` e **Recarregar dados** no app | não |
-| Saiu patch novo (a cada ~2 semanas) | `python update_patch.py` e depois o crawler | não |
+| Para ter mais dados (deixe rodando à noite) | `atalhos\coletar.bat` (faz a manutenção sozinho) | sim |
+| Rodar a manutenção à mão | `python manutencao.py` (`--validar` força a validação) | não |
+| Saiu patch novo (a cada ~2 semanas) | automático no `coletar.bat`; à mão: `python update_patch.py` | não |
 | Seu pool mudou | `python pool.py` | sim |
-| Reajustar os pesos (patch novo, muito mais dados) | `python validate.py --save` e depois `python aggregate.py` | não |
+| Reajustar os pesos à mão | `python validate.py --save` e depois `python aggregate.py` | não |
 | Ver como está o banco | `python check_db.py` | não |
 
 `update_patch.py` atualiza o Data Dragon, libera os jogadores para o crawler buscar as
@@ -181,6 +195,7 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `app.py` | Interface Streamlit (ao vivo e manual) |
 | `atalhos/*.bat` | Atalhos de dois cliques: abrir o app, coletar, atualizar |
 | `update_patch.py` | Rotina de patch novo |
+| `manutencao.py` | Patch, revalidação quando vale a pena e estatísticas (chamado pelo `coletar.bat`) |
 
 A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 
