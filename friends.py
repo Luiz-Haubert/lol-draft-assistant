@@ -24,7 +24,7 @@ import time
 
 from config import FRIENDS_FILE, REGION, get_api_key
 
-MAX_FRIENDS = 8
+MAX_FRIENDS = 10
 MIN_GAMES = 5        # jogos juntos para alguém virar amigo automaticamente
 MIN_CANDIDATE = 2    # para aparecer na lista de candidatos
 

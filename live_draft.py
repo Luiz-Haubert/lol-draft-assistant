@@ -127,30 +127,51 @@ def team_from_session(rec: Recommender, session: dict, fallback_role=None):
     return team
 
 
+def team_pools(rec: Recommender, team: dict, my_role):
+    """{role: Pool} de quem tem pool conhecido: você e os amigos (etapa 11).
+    Quem não é amigo (ou esconde o nome) fica sem pool = visão geral."""
+    pools = {my_role: rec.pool}
+    for role, player in team.items():
+        friend = None if player["me"] else rec.friend_pool(player["name"])
+        if friend:
+            pools[role] = friend
+    return pools
+
+
 def team_recommendations(rec: Recommender, team: dict, my_role, enemies, bans, mode, top_n=3):
-    """Melhor pick de cada lane que ainda falta. Só a SUA lane tem bônus de pool
-    (os pools dos amigos vêm na etapa 11); as outras usam a visão geral."""
+    """Melhor pick de cada lane que ainda falta, com bônus de conforto na sua
+    lane e na lane de cada amigo; as outras usam a visão geral."""
     picks = {role: p["champ"] for role, p in team.items() if p["champ"]}
-    return rec.recommend_team(picks, enemies, bans, top_n=top_n, pools={my_role: rec.pool}, mode=mode)
+    return rec.recommend_team(picks, enemies, bans, top_n=top_n,
+                              pools=team_pools(rec, team, my_role), mode=mode)
 
 
-def player_label(player):
+def is_comfort(recommendation):
+    """True se o campeão está no pool de quem vai jogar (ganhou bônus de conforto)."""
+    return any(t.kind == "pool" for t in recommendation.terms)
+
+
+def player_label(player, rec: Recommender = None):
     if player is None:
         return "?"
     if player["me"]:
         return "você"
-    return player["name"].split("#")[0] if player["name"] else "aliado"
+    if not player["name"]:
+        return "aliado"
+    short = player["name"].split("#")[0]
+    return f"{short} (amigo)" if rec and rec.friend_pool(player["name"]) else short
 
 
 def print_team(rec: Recommender, team: dict, by_role: dict):
-    print("\nSeu time — melhor pick por lane:")
+    print("\nSeu time — melhor pick por lane (* = do pool de quem joga ali):")
     for role in ROLES:
         player = team.get(role)
-        who = f"{ROLE_LABEL[role]:<6} {player_label(player)[:14]:<14}"
+        who = f"{ROLE_LABEL[role]:<6} {player_label(player, rec)[:22]:<22}"
         if role not in by_role:
             print(f"  {who} já escolheu {rec.name(player['champ'])}")
             continue
-        picks = " | ".join(f"{rec.name(r.champ)} {sigmoid(r.score):.1%}" for r in by_role[role]) or "-"
+        picks = " | ".join(f"{rec.name(r.champ)}{'*' if is_comfort(r) else ''} {sigmoid(r.score):.1%}"
+                           for r in by_role[role]) or "-"
         marked = f"  (marcou {rec.name(player['intent'])})" if player and player["intent"] else ""
         print(f"  {who} {picks}{marked}")
 

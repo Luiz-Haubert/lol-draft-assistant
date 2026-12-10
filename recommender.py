@@ -31,7 +31,7 @@ import sqlite3
 import unicodedata
 from dataclasses import dataclass, field
 
-from config import POOL_FILE, STATS_DB_FILE, load_params
+from config import FRIEND_POOLS_FILE, FRIENDS_FILE, POOL_FILE, STATS_DB_FILE, load_params
 from ddragon import load_champions
 
 # Os pesos (W_BASE, W_LANE, W_COUNTER, W_SYNERGY) vêm de data/params.json, gravado
@@ -81,6 +81,11 @@ def normalize(text: str) -> str:
     return "".join(ch for ch in text.lower() if ch.isalnum())
 
 
+def name_key(riot_id: str) -> str:
+    """'Fulano #BR1' e 'fulano#br1' viram a mesma chave (sem espaço, minúsculo)."""
+    return "".join(riot_id.split()).casefold()
+
+
 def sigmoid(x: float) -> float:
     return 1 / (1 + math.exp(-x))
 
@@ -120,7 +125,11 @@ class Pool:
         """Lê um arquivo no formato do pool.py (data/pool.json). Sem arquivo -> Pool vazio."""
         if not path.exists():
             return cls()
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_dict(cls, raw):
+        """{"mastery": {...}, "history": {...}} como o pool.py grava (chaves em texto)."""
         return cls(
             mastery={int(c): pts for c, pts in raw["mastery"].items()},
             history={
@@ -183,6 +192,21 @@ class Recommender:
         """Lê o SEU pool: data/pool.json (gerado pelo pool.py), se existir."""
         self.pool = Pool.from_file(POOL_FILE)
         self.has_pool = bool(self.pool)
+        # Etapa 11: pools dos amigos (pool.py --friends), indexados pelo nome#tag.
+        # O cliente e a Riot API usam puuids DIFERENTES para a mesma conta, então
+        # ao vivo o amigo é reconhecido pelo nome (que aparece para o seu time).
+        # O nome vem do friends.json, que o pool.py atualiza se alguém trocar de nome.
+        self.friend_pools = {}
+        if FRIEND_POOLS_FILE.exists() and FRIENDS_FILE.exists():
+            pools = json.loads(FRIEND_POOLS_FILE.read_text(encoding="utf-8"))
+            friends = json.loads(FRIENDS_FILE.read_text(encoding="utf-8")).get("friends", [])
+            for f in friends:
+                if f["puuid"] in pools:
+                    self.friend_pools[name_key(f["name"])] = Pool.from_dict(pools[f["puuid"]])
+
+    def friend_pool(self, riot_id: str):
+        """Pool do amigo com esse "Nome#TAG", ou None se não for amigo (ou nome escondido)."""
+        return self.friend_pools.get(name_key(riot_id)) if riot_id else None
 
     def comfort(self, champ: int, role: str, pool: Pool = None):
         """Quanto o jogador domina esse campeão nessa role. Retorna (bônus em log-odds, explicação).

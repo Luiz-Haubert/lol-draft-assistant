@@ -17,8 +17,9 @@ confere a cada 5 segundos se os arquivos de dados mudaram e, se sim, recarrega.
 import streamlit as st
 
 import lcu
-from config import PARAMS_FILE, POOL_FILE, STATS_DB_FILE
-from live_draft import draft_from_session, player_label, team_from_session, team_recommendations
+from config import FRIEND_POOLS_FILE, FRIENDS_FILE, PARAMS_FILE, POOL_FILE, STATS_DB_FILE
+from live_draft import (draft_from_session, is_comfort, player_label, team_from_session,
+                        team_recommendations)
 from recommender import MODE_LABEL, ROLES, Recommender, sigmoid
 
 ROLE_NAME = {"TOP": "Top", "JUNGLE": "Jungle", "MIDDLE": "Mid", "BOTTOM": "ADC", "UTILITY": "Suporte"}
@@ -30,7 +31,8 @@ st.set_page_config(page_title="Assistente de draft", layout="wide")
 def data_stamp():
     """Data de modificação dos arquivos de dados. Muda quando o aggregate.py,
     o pool.py ou o validate.py gravam algo novo."""
-    return tuple(f.stat().st_mtime if f.exists() else 0 for f in (STATS_DB_FILE, POOL_FILE, PARAMS_FILE))
+    return tuple(f.stat().st_mtime if f.exists() else 0 for f in (STATS_DB_FILE, POOL_FILE, PARAMS_FILE,
+                                                                    FRIENDS_FILE, FRIEND_POOLS_FILE))
 
 
 # O cache guarda um Recommender por "carimbo": com arquivos novos, o carimbo muda
@@ -108,7 +110,7 @@ def show_team(team, my_role, enemies, bans):
     by_role = team_recommendations(rec, team, my_role, enemies, bans, mode)
     for column, role in zip(st.columns(5), ROLES):
         player = team.get(role)
-        column.markdown(f"**{ROLE_NAME[role]}**  \n{player_label(player)}")
+        column.markdown(f"**{ROLE_NAME[role]}**  \n{player_label(player, rec)}")
         if role not in by_role:
             column.success(f"Escolheu **{rec.name(player['champ'])}**")
             continue
@@ -116,8 +118,10 @@ def show_team(team, my_role, enemies, bans):
             column.caption(f"Marcou {rec.name(player['intent'])}")
         for i, r in enumerate(by_role[role], 1):
             box = column.container(border=True)
-            box.markdown(f"**{i}. {rec.name(r.champ)}**  \n{sigmoid(r.score):.1%}")
-    st.caption("Só a sua lane tem bônus do seu pool; as outras usam a visão geral. "
+            star = " ⭐" if is_comfort(r) else ""
+            box.markdown(f"**{i}. {rec.name(r.champ)}**{star}  \n{sigmoid(r.score):.1%}")
+    st.caption("⭐ = do pool de quem joga ali. A sua lane e a dos amigos (pool.py --friends) "
+               "têm bônus de conforto; as outras usam a visão geral. "
                "O mesmo campeão pode aparecer em duas lanes: combinem quem pega.")
 
 

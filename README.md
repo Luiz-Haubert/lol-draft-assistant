@@ -69,10 +69,16 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
 7. **Melhor pick por lane** (etapa 9): além da sua lista, mostra o top 3 de cada lane do seu
    time que ainda não escolheu, com o nome de quem joga ali e o campeão que a pessoa marcou.
    É a mesma nota, trocando a role e usando os outros picks do time (o seu incluso) como
-   aliados. Só a sua lane tem bônus de pool; as outras usam a visão geral.
+   aliados. A sua lane e a de cada amigo têm bônus de pool (⭐ no app, `*` no terminal); as
+   outras usam a visão geral.
 8. **Amigos** (`friends.py`, etapa 10): o `pool.py` conta quem jogou no seu time nas mesmas
    partidas que ele já baixa (sem requisição a mais). Quem jogou com você 5+ vezes vira
-   amigo, até 8. Dá para adicionar e remover à mão.
+   amigo, até 10. Dá para adicionar e remover à mão.
+9. **Pool dos amigos** (`pool.py --friends`, etapa 11): maestria + 100 flex recentes de cada
+   amigo. As partidas ficam num cache local (`data/match_cache.db`): partidas que vocês
+   jogaram juntos são baixadas uma vez só, e nas atualizações só as novas. Ao vivo, o amigo
+   é reconhecido pelo **nome#tag** (o cliente e a Riot API usam `puuid`s diferentes para a
+   mesma conta).
 
 ---
 
@@ -175,6 +181,7 @@ python recommender.py             # entrada manual
 | Saiu patch novo (a cada ~2 semanas) | automático no `coletar.bat`; à mão: `python update_patch.py` | não |
 | Seu pool mudou | `python pool.py` (atualiza os amigos junto) | sim |
 | Ver/ajustar os amigos | `python friends.py` / `--add "Nome#TAG"` / `--remove "Nome"` | só no `--add` |
+| Pool dos amigos mudou | `python pool.py --friends` (só baixa partidas novas) | sim |
 | Reajustar os pesos à mão | `python validate.py --save` e depois `python aggregate.py` | não |
 | Ver como está o banco | `python check_db.py` | não |
 
@@ -197,7 +204,7 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `aggregate.py` | Base, counters e sinergias com suavização bayesiana → `data/stats.db` |
 | `validate.py` | Validação cruzada, métricas e ajuste dos pesos → `data/params.json` |
 | `recommender.py` | Cálculo da nota, explicações e CLI manual |
-| `pool.py` | Pool pessoal (maestria + histórico) → `data/pool.json`; conta os amigos nas mesmas partidas |
+| `pool.py` | Pool pessoal (maestria + histórico) → `data/pool.json`; conta os amigos; `--friends` monta o pool de cada amigo → `data/friend_pools.json` |
 | `friends.py` | Lista, adiciona e remove amigos → `data/friends.json` |
 | `lcu.py` | Leitura do cliente por HTTP (somente GET), usada pelo app |
 | `live_draft.py` | Leitura do cliente por websocket (lcu-driver), no terminal |
@@ -206,7 +213,7 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `update_patch.py` | Rotina de patch novo |
 | `manutencao.py` | Patch, revalidação quando vale a pena e estatísticas (chamado pelo `coletar.bat`) |
 
-A pasta `data/` (banco, estatísticas, pool, amigos) fica fora do git.
+A pasta `data/` (banco, estatísticas, pool, amigos, cache de partidas) fica fora do git.
 
 ---
 
@@ -244,7 +251,7 @@ A pasta `data/` (banco, estatísticas, pool, amigos) fica fora do git.
 8. ~~Interface Streamlit e atualização por patch~~
 9. ~~Melhor pick para cada lane do time, ao vivo~~
 10. ~~Descobrir os amigos com quem você mais joga~~
-11. Pool de cada amigo, usado ao vivo na lane dele
+11. ~~Pool de cada amigo, usado ao vivo na lane dele~~
 
 ---
 
