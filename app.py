@@ -18,7 +18,7 @@ import streamlit as st
 
 import lcu
 from config import PARAMS_FILE, POOL_FILE, STATS_DB_FILE
-from live_draft import draft_from_session
+from live_draft import draft_from_session, player_label, team_from_session, team_recommendations
 from recommender import MODE_LABEL, ROLES, Recommender, sigmoid
 
 ROLE_NAME = {"TOP": "Top", "JUNGLE": "Jungle", "MIDDLE": "Mid", "BOTTOM": "ADC", "UTILITY": "Suporte"}
@@ -67,6 +67,8 @@ with st.sidebar:
         mode, compare = "off", False
 
     top_n = st.slider("Quantos campeões mostrar", 3, 10, 5)
+    show_team_view = st.toggle("Melhor pick de cada lane", value=True,
+                               help="Mostra o top 3 de cada lane do seu time, para você passar para eles.")
 
     st.divider()
     patches, region, matches = rec.meta
@@ -97,6 +99,26 @@ def show_results(my_role, allies, enemies, bans):
         show_list(right, my_role, allies, enemies, bans, "off")
     else:
         show_list(st, my_role, allies, enemies, bans, mode)
+
+
+def show_team(team, my_role, enemies, bans):
+    """Etapa 9: uma coluna por lane, com o top 3 de quem ainda não escolheu.
+    team: {role: jogador} (ver team_from_session no live_draft.py)."""
+    st.subheader("Seu time — melhor pick por lane")
+    by_role = team_recommendations(rec, team, my_role, enemies, bans, mode)
+    for column, role in zip(st.columns(5), ROLES):
+        player = team.get(role)
+        column.markdown(f"**{ROLE_NAME[role]}**  \n{player_label(player)}")
+        if role not in by_role:
+            column.success(f"Escolheu **{rec.name(player['champ'])}**")
+            continue
+        if player and player["intent"]:
+            column.caption(f"Marcou {rec.name(player['intent'])}")
+        for i, r in enumerate(by_role[role], 1):
+            box = column.container(border=True)
+            box.markdown(f"**{i}. {rec.name(r.champ)}**  \n{sigmoid(r.score):.1%}")
+    st.caption("Só a sua lane tem bônus do seu pool; as outras usam a visão geral. "
+               "O mesmo campeão pode aparecer em duas lanes: combinem quem pega.")
 
 
 def team_text(team):
@@ -156,6 +178,9 @@ def live_view():
         show_ban_suggestions(st, my_role, bans)
         st.divider()
     show_results(my_role, allies, enemies, bans)
+    if show_team_view:
+        st.divider()
+        show_team(team_from_session(rec, session, fallback_role), my_role, enemies, bans)
 
 
 # ---------------------------------------------------------------- modo manual
@@ -203,6 +228,13 @@ def manual_view():
 
     st.divider()
     show_results(my_role, allies, enemies, ban_ids)
+    if show_team_view:
+        # No manual não há nomes: cada lane é só "você" ou "aliado".
+        team = {role: {"champ": 0, "intent": 0, "name": "", "puuid": "", "me": role == my_role} for role in ROLES}
+        for champ, role in allies:
+            team[role]["champ"] = champ
+        st.divider()
+        show_team(team, my_role, enemies, ban_ids)
 
 
 # ---------------------------------------------------------------- recarregar sozinho

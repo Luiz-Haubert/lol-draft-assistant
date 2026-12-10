@@ -66,6 +66,10 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
    O bônus de conforto cresce com a experiência e satura: 1 jogo ≈ +1 p.p., 5 jogos ≈ +3,
    20+ jogos ≈ +5. A maestria conta como jogos equivalentes (100 mil pontos ≈ 10 jogos), só
    nas roles comuns do campeão.
+7. **Melhor pick por lane** (etapa 9): além da sua lista, mostra o top 3 de cada lane do seu
+   time que ainda não escolheu, com o nome de quem joga ali e o campeão que a pessoa marcou.
+   É a mesma nota, trocando a role e usando os outros picks do time (o seu incluso) como
+   aliados. Só a sua lane tem bônus de pool; as outras usam a visão geral.
 
 ---
 
@@ -233,6 +237,9 @@ A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 6. ~~Pool pessoal (maestria + histórico)~~
 7. ~~Leitura do draft ao vivo pelo cliente (LCU, somente leitura)~~
 8. ~~Interface Streamlit e atualização por patch~~
+9. ~~Melhor pick para cada lane do time, ao vivo~~
+10. Descobrir os amigos com quem você mais joga
+11. Pool de cada amigo, usado ao vivo na lane dele
 
 ---
 

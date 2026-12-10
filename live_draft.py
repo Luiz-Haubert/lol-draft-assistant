@@ -26,7 +26,7 @@ import time
 from lcu_driver import Connector
 
 from config import SESSION_DUMP_FILE
-from recommender import (MODE_CYCLE, MODE_LABEL, ROLE_LABEL, Recommender, parse_role,
+from recommender import (MODE_CYCLE, MODE_LABEL, ROLE_LABEL, ROLES, Recommender, parse_role,
                          print_ban_suggestions, sigmoid)
 
 SESSION_URI = "/lol-champ-select/v1/session"
@@ -93,7 +93,69 @@ def draft_from_session(rec: Recommender, session: dict, fallback_role=None):
     return sorted(bans), my_role, allies, enemies
 
 
-def print_draft(rec: Recommender, draft, mode, phase):
+def team_from_session(rec: Recommender, session: dict, fallback_role=None):
+    """Etapa 9: o SEU time, lane por lane (você incluso).
+
+    Retorna {role: jogador}, onde jogador é um dicionário com:
+      champ  -> campeão escolhido (0 = ainda não escolheu)
+      intent -> campeão que ele marcou antes da vez dele (0 = nenhum)
+      name   -> "Nome#TAG" (vazio se o cliente esconder o nome)
+      puuid  -> identificador da conta (vai servir para achar os amigos na etapa 11)
+      me     -> True se é você
+    Jogadores sem role informada (personalizado) entram na role mais provável do
+    campeão; sem campeão e sem role, não dá para saber a lane, e eles ficam de fora."""
+    my_cell = session.get("localPlayerCellId")
+    team, unknown = {}, []
+    for p in session.get("myTeam", []):
+        me = p.get("cellId") == my_cell
+        player = {
+            "champ": p.get("championId") or 0,
+            "intent": p.get("championPickIntent") or 0,
+            "name": f"{p['gameName']}#{p.get('tagLine', '')}" if p.get("gameName") else "",
+            "puuid": p.get("puuid") or "",
+            "me": me,
+        }
+        role = LCU_ROLES.get(p.get("assignedPosition") or "") or (fallback_role if me else None)
+        if role and role not in team:
+            team[role] = player
+        elif player["champ"]:
+            unknown.append(player)
+    guessed = rec.assign_roles([p["champ"] for p in unknown], set(team))
+    for p in unknown:
+        if p["champ"] in guessed:
+            team[guessed[p["champ"]]] = p
+    return team
+
+
+def team_recommendations(rec: Recommender, team: dict, my_role, enemies, bans, mode, top_n=3):
+    """Melhor pick de cada lane que ainda falta. Só a SUA lane tem bônus de pool
+    (os pools dos amigos vêm na etapa 11); as outras usam a visão geral."""
+    picks = {role: p["champ"] for role, p in team.items() if p["champ"]}
+    return rec.recommend_team(picks, enemies, bans, top_n=top_n, pools={my_role: rec.pool}, mode=mode)
+
+
+def player_label(player):
+    if player is None:
+        return "?"
+    if player["me"]:
+        return "você"
+    return player["name"].split("#")[0] if player["name"] else "aliado"
+
+
+def print_team(rec: Recommender, team: dict, by_role: dict):
+    print("\nSeu time — melhor pick por lane:")
+    for role in ROLES:
+        player = team.get(role)
+        who = f"{ROLE_LABEL[role]:<6} {player_label(player)[:14]:<14}"
+        if role not in by_role:
+            print(f"  {who} já escolheu {rec.name(player['champ'])}")
+            continue
+        picks = " | ".join(f"{rec.name(r.champ)} {sigmoid(r.score):.1%}" for r in by_role[role]) or "-"
+        marked = f"  (marcou {rec.name(player['intent'])})" if player and player["intent"] else ""
+        print(f"  {who} {picks}{marked}")
+
+
+def print_draft(rec: Recommender, draft, mode, phase, team=None):
     bans, my_role, allies, enemies = draft
     names = lambda team: ", ".join(f"{rec.name(c)} ({ROLE_LABEL[r]})" for c, r in team) or "-"
     print("\n" + "=" * 70)
@@ -109,6 +171,8 @@ def print_draft(rec: Recommender, draft, mode, phase):
     for i, r in enumerate(results, 1):
         print(f"{i}. {rec.name(r.champ):15} nota {sigmoid(r.score):.1%}  (base {r.base_wr:.1%}, {r.base_games} jogos)")
         print(f"     {rec.explain(r)}")
+    if team:
+        print_team(rec, team, team_recommendations(rec, team, my_role, enemies, bans, mode))
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +196,7 @@ def main():
         "last_key": None,       # para não reimprimir o mesmo draft
         "last_draft": None,     # para reimprimir quando você troca o modo
         "last_phase": None,
+        "last_team": None,
         "warned_role": False,
     }
 
@@ -151,7 +216,7 @@ def main():
             state["mode"] = MODE_CYCLE[state["mode"]]
             print(f"Modo agora: {MODE_LABEL[state['mode']]}")
             if state["last_draft"]:
-                print_draft(rec, state["last_draft"], state["mode"], state["last_phase"])
+                print_draft(rec, state["last_draft"], state["mode"], state["last_phase"], state["last_team"])
 
     def handle(session: dict):
         if args.dump:
@@ -165,13 +230,16 @@ def main():
         # O cliente manda atualização várias vezes por segundo (timer etc.).
         # Só reimprime quando algo que importa mudou.
         bans, my_role, allies, enemies = draft
-        key = (tuple(bans), my_role, tuple(allies), tuple(enemies))
+        team = team_from_session(rec, session, fallback_role)
+        team_key = tuple(sorted((r, p["champ"], p["intent"]) for r, p in team.items()))
+        key = (tuple(bans), my_role, tuple(allies), tuple(enemies), team_key)
         if key == state["last_key"]:
             return
         state["last_key"] = key
         state["last_draft"] = draft
+        state["last_team"] = team
         state["last_phase"] = (session.get("timer") or {}).get("phase")
-        print_draft(rec, draft, state["mode"], state["last_phase"])
+        print_draft(rec, draft, state["mode"], state["last_phase"], team)
 
     connector = Connector()
 

@@ -17,6 +17,9 @@ Modos (digite 'modo' no lugar dos bans para alternar):
   off   -> todos os campeões, sem bônus (visão geral)
   only  -> só os campeões do seu pool
 
+Etapa 9: recommend_team() faz a mesma conta para cada lane do seu time, e o
+Pool virou um objeto, para cada jogador poder ter o seu.
+
 Rode:  python recommender.py
 A classe Recommender também será usada pelo LCU (etapa 7) e pelo Streamlit (etapa 8).
 """
@@ -103,6 +106,36 @@ class Recommendation:
 
 
 @dataclass
+class Pool:
+    """Os campeões que UM jogador joga (etapa 9: virou objeto para cada jogador do
+    time poder ter o seu; hoje só o seu existe, os dos amigos vêm na etapa 11).
+      mastery: championId -> pontos de maestria
+      history: (championId, role) -> (jogos, vitórias) recentes no flex
+    Um Pool() vazio = jogador desconhecido = sem bônus de conforto."""
+    mastery: dict = field(default_factory=dict)
+    history: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_file(cls, path):
+        """Lê um arquivo no formato do pool.py (data/pool.json). Sem arquivo -> Pool vazio."""
+        if not path.exists():
+            return cls()
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return cls(
+            mastery={int(c): pts for c, pts in raw["mastery"].items()},
+            history={
+                (int(c), role): (games, wins)
+                for c, roles in raw["history"].items()
+                for role, (games, wins) in roles.items()
+            },
+        )
+
+    def __bool__(self):
+        # Permite escrever "if pool:" -> verdadeiro se tem algum dado.
+        return bool(self.mastery or self.history)
+
+
+@dataclass
 class BanSuggestion:
     champ: int
     score: float     # "dano esperado" do campeão (log-odds x chance de aparecer); maior = banir antes
@@ -147,23 +180,16 @@ class Recommender:
             self.champ_games[champ] = self.champ_games.get(champ, 0) + games
 
     def _load_pool(self):
-        """Lê data/pool.json (gerado pelo pool.py), se existir."""
-        self.has_pool = POOL_FILE.exists()
-        self.pool_mastery, self.pool_history = {}, {}
-        if not self.has_pool:
-            return
-        raw = json.loads(POOL_FILE.read_text(encoding="utf-8"))
-        self.pool_mastery = {int(c): pts for c, pts in raw["mastery"].items()}
-        self.pool_history = {
-            (int(c), role): (games, wins)
-            for c, roles in raw["history"].items()
-            for role, (games, wins) in roles.items()
-        }
+        """Lê o SEU pool: data/pool.json (gerado pelo pool.py), se existir."""
+        self.pool = Pool.from_file(POOL_FILE)
+        self.has_pool = bool(self.pool)
 
-    def comfort(self, champ: int, role: str):
-        """Quanto você domina esse campeão nessa role. Retorna (bônus em log-odds, explicação)."""
-        games, _ = self.pool_history.get((champ, role), (0, 0))
-        points = self.pool_mastery.get(champ, 0)
+    def comfort(self, champ: int, role: str, pool: Pool = None):
+        """Quanto o jogador domina esse campeão nessa role. Retorna (bônus em log-odds, explicação).
+        pool: de quem é o pool; sem informar, é o seu."""
+        pool = self.pool if pool is None else pool
+        games, _ = pool.history.get((champ, role), (0, 0))
+        points = pool.mastery.get(champ, 0)
         share = self.base.get((champ, role), (0, 0, 0))[2] / max(self.champ_games.get(champ, 0), 1)
         mastery_games = points / MASTERY_PER_GAME if share >= MAIN_ROLE_SHARE else 0.0
         # Vale a maior das duas evidências (somar contaria os mesmos jogos duas vezes).
@@ -213,11 +239,13 @@ class Recommender:
         return self.champs.get(champ, str(champ))
 
     # ------------------------------------------------------------- cálculo
-    def recommend(self, my_role, allies, enemies, bans=(), top_n=5, mode="bonus"):
+    def recommend(self, my_role, allies, enemies, bans=(), top_n=5, mode="bonus", pool: Pool = None):
         """allies/enemies: lista de (championId, role). bans: lista de championId.
         mode: 'bonus', 'off' ou 'only' (ver o topo do arquivo).
+        pool: o pool de quem vai jogar essa role; sem informar, é o seu.
         Retorna as top_n Recommendation, da melhor para a pior."""
-        if not self.has_pool:
+        pool = self.pool if pool is None else pool
+        if not pool:
             mode = "off"
         unavailable = {c for c, _ in allies} | {c for c, _ in enemies} | set(bans)
         min_games = max(MIN_CANDIDATE_GAMES, MIN_PICK_RATE * self.role_games[my_role])
@@ -225,7 +253,7 @@ class Recommender:
         for (champ, role), (base_lo, base_wr, games) in self.base.items():
             if role != my_role or champ in unavailable:
                 continue
-            bonus, note = self.comfort(champ, my_role) if mode != "off" else (0.0, "")
+            bonus, note = self.comfort(champ, my_role, pool) if mode != "off" else (0.0, "")
             if mode == "only" and bonus == 0:
                 continue
             # Campeões do seu pool só precisam do mínimo absoluto de jogos: se você joga
@@ -250,6 +278,24 @@ class Recommender:
 
         results.sort(key=lambda r: r.score, reverse=True)
         return results[:top_n]
+
+    def recommend_team(self, team: dict, enemies, bans=(), top_n=3, pools=None, mode="bonus"):
+        """Etapa 9: melhor pick para cada lane do seu time.
+
+        team:  {role: championId} dos campeões que o SEU time já escolheu (você incluso).
+        pools: {role: Pool} de quem joga cada role; role sem pool = sem bônus de conforto.
+        Para cada role ainda sem campeão, roda o mesmo recommend() de sempre, com os
+        outros campeões do time como aliados (sinergia) e os inimigos como counters.
+        Retorna {role: lista de Recommendation} só das roles que ainda faltam."""
+        pools = pools or {}
+        out = {}
+        for role in ROLES:
+            if team.get(role):
+                continue  # essa lane já escolheu
+            allies = [(c, r) for r, c in team.items() if c and r != role]
+            out[role] = self.recommend(role, allies, enemies, bans, top_n=top_n,
+                                       mode=mode, pool=pools.get(role, Pool()))
+        return out
 
     def explain(self, rec: Recommendation, max_terms=3) -> str:
         """Converte os maiores termos em pontos percentuais: '+3.1% vs Yasuo (mid, 87 jogos)'."""
