@@ -133,7 +133,7 @@ python pool.py --riot-id "Nome#TAG"    # opcional: seu pool pessoal
 | Arquivo | O que faz | Pede a key? |
 |---|---|---|
 | `draft.bat` | Abre o assistente no navegador | não |
-| `coletar.bat` | Confere o patch, coleta partidas até você parar e depois faz a manutenção automática | sim, se não estiver definida |
+| `coletar.bat` | Confere o patch, pergunta de quantos dias buscar (Enter = 14; 3 = foca no patch novo), coleta até você parar e depois faz a manutenção automática | sim, se não estiver definida |
 | `atualizar.bat` | Rotina de patch novo; pergunta se quer atualizar também o seu pool | só se atualizar o pool |
 
 Dica: clique com o botão direito em um `.bat` → *Enviar para → Área de trabalho (criar atalho)*.

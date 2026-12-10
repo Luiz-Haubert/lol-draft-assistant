@@ -25,11 +25,19 @@ echo Conferindo se saiu patch novo...
 ".venv\Scripts\python.exe" manutencao.py --antes
 
 echo.
-echo Coletando... a coleta continua de onde parou da última vez.
+echo De quantos dias para trás buscar partidas?
+echo   Enter = 14 dias (normal)
+echo   3     = patch saiu há poucos dias: foca no patch novo
+set "DIAS="
+set /p DIAS=Dias: 
+if "%DIAS%"=="" set "DIAS=14"
+
+echo.
+echo Coletando partidas dos últimos %DIAS% dias... a coleta continua de onde parou da última vez.
 echo Para parar: Ctrl+C, depois responda N para rodar a manutenção.
 echo.
 rem Meta bem alta: roda até você parar (ou até a key vencer).
-".venv\Scripts\python.exe" crawler.py --target 10000000
+".venv\Scripts\python.exe" crawler.py --target 10000000 --days %DIAS%
 
 echo.
 echo Manutenção: patch, pesos (se precisar) e estatísticas...
