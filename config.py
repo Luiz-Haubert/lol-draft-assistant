@@ -31,6 +31,7 @@ STATS_DB_FILE = DATA_DIR / "stats.db"         # estatísticas calculadas (a agre
 POOL_FILE = DATA_DIR / "pool.json"            # seu pool pessoal (etapa 6)
 SESSION_DUMP_FILE = DATA_DIR / "last_session.json"  # última sessão do cliente (etapa 7, --dump)
 PARAMS_FILE = DATA_DIR / "params.json"        # pesos ajustados pela validação (etapa 5)
+FRIENDS_FILE = DATA_DIR / "friends.json"      # seus amigos (etapa 10)
 
 # --- Parâmetros do modelo ---
 # Valores iniciais (chutes). O validate.py procura valores melhores e, com --save,

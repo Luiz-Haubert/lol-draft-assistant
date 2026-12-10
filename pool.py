@@ -8,6 +8,9 @@ Junta duas fontes:
 
 Salva em data/pool.json (fica fora do git, como todo o data/).
 
+Etapa 10: nas mesmas partidas, conta quem jogou no seu time e atualiza os seus
+amigos em data/friends.json (ver friends.py). Não custa nenhuma requisição a mais.
+
 Rode (na primeira vez):  python pool.py --riot-id "SeuNome#BR1"
 Para atualizar depois:   python pool.py          (lembra o Riot ID salvo)
 
@@ -23,9 +26,10 @@ import time
 
 from riotwatcher import LolWatcher, RiotWatcher
 
-from config import PLATFORM, POOL_FILE, REGION, get_api_key
+from config import FRIENDS_FILE, PLATFORM, POOL_FILE, REGION, get_api_key
 from crawler import KeyExpired, MIN_DURATION, call_api
 from ddragon import load_champions
+from friends import print_friends, update_from_history
 from recommender import ROLE_LABEL
 
 # Filas ranqueadas no match-v5. O crawler usa só a solo/duo (dados gerais),
@@ -40,7 +44,9 @@ def load_saved():
 
 
 def fetch_history(lol, puuid, n_matches, queues):
-    """{championId: {role: [jogos, vitórias]}} das suas últimas ranqueadas nas filas pedidas."""
+    """Lê as suas últimas ranqueadas nas filas pedidas. Retorna:
+      history:   {championId: {role: [jogos, vitórias]}}
+      teammates: {puuid: {"name", "games", "wins"}} de quem jogou NO SEU TIME (etapa 10)"""
     ids = []
     for queue_name in queues:
         # A API devolve no máximo 100 ids por chamada: pedimos em "páginas" de 100
@@ -56,21 +62,32 @@ def fetch_history(lol, puuid, n_matches, queues):
         print(f"{queue_name}: {len(found)} partidas encontradas")
         ids += found
     print(f"Lendo {len(ids)} partidas do seu histórico...")
-    history = {}
+    history, teammates = {}, {}
     for i, match_id in enumerate(ids, 1):
+        if i % 20 == 0:
+            print(f"  {i}/{len(ids)}")
         data = call_api(lol.match.by_id, REGION, match_id)
         if not data or data["info"]["gameDuration"] < MIN_DURATION:
             continue
         me = next((p for p in data["info"]["participants"] if p["puuid"] == puuid), None)
-        if me is None or not me.get("teamPosition"):
+        if me is None:
+            continue
+        # Etapa 10: quem estava no seu time. Os ids vêm do mais novo para o mais antigo
+        # (em cada fila), então o 1º nome visto de cada pessoa é o mais recente.
+        for p in data["info"]["participants"]:
+            if p["teamId"] != me["teamId"] or p["puuid"] == puuid:
+                continue
+            name = f"{p.get('riotIdGameName', '')}#{p.get('riotIdTagline', '')}"
+            mate = teammates.setdefault(p["puuid"], {"name": name, "games": 0, "wins": 0})
+            mate["games"] += 1
+            mate["wins"] += int(p["win"])
+        if not me.get("teamPosition"):
             continue
         # JSON só aceita chave string, por isso str(championId).
         stats = history.setdefault(str(me["championId"]), {}).setdefault(me["teamPosition"], [0, 0])
         stats[0] += 1
         stats[1] += int(me["win"])
-        if i % 20 == 0:
-            print(f"  {i}/{len(ids)}")
-    return history
+    return history, teammates
 
 
 def print_summary(pool):
@@ -121,7 +138,7 @@ def main():
 
         lol = LolWatcher(key)
         masteries = call_api(lol.champion_mastery.by_puuid, PLATFORM, puuid) or []
-        history = fetch_history(lol, puuid, args.matches, args.queues)
+        history, teammates = fetch_history(lol, puuid, args.matches, args.queues)
     except KeyExpired as err:
         print(f"A Riot recusou o pedido: {err}")
         print("Se resetar a key não resolver: rode python test_key.py para ver qual endpoint falha.")
@@ -137,6 +154,10 @@ def main():
     POOL_FILE.write_text(json.dumps(pool, indent=2), encoding="utf-8")
     print_summary(pool)
     print(f"\nSalvo em {POOL_FILE.name}. O recommender.py vai usar automaticamente.")
+
+    # Etapa 10: amigos (de graça: veio das mesmas partidas).
+    print_friends(update_from_history(teammates))
+    print(f'\nSalvo em {FRIENDS_FILE.name}. Ajuste com: python friends.py --add "Nome#TAG" / --remove "Nome"')
 
 
 if __name__ == "__main__":

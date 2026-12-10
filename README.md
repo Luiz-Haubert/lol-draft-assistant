@@ -70,6 +70,9 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
    time que ainda não escolheu, com o nome de quem joga ali e o campeão que a pessoa marcou.
    É a mesma nota, trocando a role e usando os outros picks do time (o seu incluso) como
    aliados. Só a sua lane tem bônus de pool; as outras usam a visão geral.
+8. **Amigos** (`friends.py`, etapa 10): o `pool.py` conta quem jogou no seu time nas mesmas
+   partidas que ele já baixa (sem requisição a mais). Quem jogou com você 5+ vezes vira
+   amigo, até 8. Dá para adicionar e remover à mão.
 
 ---
 
@@ -170,7 +173,8 @@ python recommender.py             # entrada manual
 | Para ter mais dados (deixe rodando à noite) | `atalhos\coletar.bat` (faz a manutenção sozinho) | sim |
 | Rodar a manutenção à mão | `python manutencao.py` (`--validar` força a validação) | não |
 | Saiu patch novo (a cada ~2 semanas) | automático no `coletar.bat`; à mão: `python update_patch.py` | não |
-| Seu pool mudou | `python pool.py` | sim |
+| Seu pool mudou | `python pool.py` (atualiza os amigos junto) | sim |
+| Ver/ajustar os amigos | `python friends.py` / `--add "Nome#TAG"` / `--remove "Nome"` | só no `--add` |
 | Reajustar os pesos à mão | `python validate.py --save` e depois `python aggregate.py` | não |
 | Ver como está o banco | `python check_db.py` | não |
 
@@ -193,7 +197,8 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `aggregate.py` | Base, counters e sinergias com suavização bayesiana → `data/stats.db` |
 | `validate.py` | Validação cruzada, métricas e ajuste dos pesos → `data/params.json` |
 | `recommender.py` | Cálculo da nota, explicações e CLI manual |
-| `pool.py` | Pool pessoal (maestria + histórico) → `data/pool.json` |
+| `pool.py` | Pool pessoal (maestria + histórico) → `data/pool.json`; conta os amigos nas mesmas partidas |
+| `friends.py` | Lista, adiciona e remove amigos → `data/friends.json` |
 | `lcu.py` | Leitura do cliente por HTTP (somente GET), usada pelo app |
 | `live_draft.py` | Leitura do cliente por websocket (lcu-driver), no terminal |
 | `app.py` | Interface Streamlit (ao vivo e manual) |
@@ -201,7 +206,7 @@ partidas do patch novo (sem apagar nada) e recalcula as estatísticas. Opções:
 | `update_patch.py` | Rotina de patch novo |
 | `manutencao.py` | Patch, revalidação quando vale a pena e estatísticas (chamado pelo `coletar.bat`) |
 
-A pasta `data/` (banco, estatísticas, pool) fica fora do git.
+A pasta `data/` (banco, estatísticas, pool, amigos) fica fora do git.
 
 ---
 
@@ -238,7 +243,7 @@ A pasta `data/` (banco, estatísticas, pool) fica fora do git.
 7. ~~Leitura do draft ao vivo pelo cliente (LCU, somente leitura)~~
 8. ~~Interface Streamlit e atualização por patch~~
 9. ~~Melhor pick para cada lane do time, ao vivo~~
-10. Descobrir os amigos com quem você mais joga
+10. ~~Descobrir os amigos com quem você mais joga~~
 11. Pool de cada amigo, usado ao vivo na lane dele
 
 ---
