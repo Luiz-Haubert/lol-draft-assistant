@@ -47,15 +47,17 @@ Riot API e podem dar um bônus para os campeões que **você** joga.
 3. **Recomendação** (`recommender.py`): para cada campeão possível na sua role,
    ```
    nota = w_base    × força base
-        + w_lane    × counter contra o oponente de lane
+        + w_lane    × counter contra o(s) oponente(s) de lane
         + w_counter × counters contra os outros inimigos
         + w_synergy × sinergias com os aliados
         + bônus de conforto (se o campeão é do seu pool)
    ```
-   Em log-odds tudo pode ser somado. Pares sem dados contam como neutros. Os pesos e os K
+   No bot, adc e sup enfrentam os **dois** oponentes da lane (o adc e o sup inimigos), então
+   os dois contam como counter de lane. Em log-odds tudo pode ser somado. Pares sem dados
+   contam como neutros. Os pesos e os K
    da suavização vêm de `data/params.json`, escolhidos pela validação (abaixo).
 4. **Sugestão de bans** (fase de bans, antes de qualquer pick), em duas colunas:
-   - **Contra o seu pool**: oponentes da sua lane que mais prejudicam os campeões que você
+   - **Contra o seu pool**: oponentes da sua lane (no bot, adc e sup) que mais prejudicam os campeões que você
      joga (força do oponente + counter, ponderado pelos seus jogos) × chance de aparecerem;
    - **Geral (estatística)**: campeões fortes **e** muito escolhidos, sem considerar você.
 5. **Validação** (`validate.py`): esconde partidas, calcula as estatísticas sem elas e mede

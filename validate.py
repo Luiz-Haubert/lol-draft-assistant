@@ -19,7 +19,7 @@ E o teste nunca participou da escolha, então o número dele não está inflado.
 Como o modelo prevê uma partida (em log-odds, do ponto de vista do time azul):
   logit P(azul vence) = vantagem do lado azul
                       + w_base    * (força base do azul  - força base do vermelho)
-                      + w_lane    * counters de lane (azul vs vermelho na mesma role)
+                      + w_lane    * counters de lane (azul vs vermelho na mesma role; no bot, adc/sup vs adc/sup)
                       + w_counter * os outros counters entre os dois times
                       + w_synergy * (sinergias do azul - sinergias do vermelho)
 É a mesma conta da nota do recomendador, só que somada para o time inteiro.
@@ -46,6 +46,7 @@ import pandas as pd
 from aggregate import build_participants, count_tables, default_patches, logit, sigmoid
 from config import DEFAULT_PARAMS, PARAMS_FILE
 from db import connect
+from recommender import BOT_LANE
 
 N_FOLDS = 5
 
@@ -126,7 +127,9 @@ def prepare(h, counter, synergy):
         return sub.merge(table[keys + ["games", "wins"]], on=keys, how="left").fillna({"games": 0, "wins": 0})
 
     vs = with_counts(pairs[cross], counter)
-    vs["kind"] = np.where(vs["role_a"] == vs["role_b"], "lane", "counter")
+    # Mesma regra do recommender.same_lane: mesma role, ou adc/sup contra adc/sup.
+    bot = vs["role_a"].isin(BOT_LANE) & vs["role_b"].isin(BOT_LANE)
+    vs["kind"] = np.where((vs["role_a"] == vs["role_b"]) | bot, "lane", "counter")
     same = with_counts(pairs[~cross], synergy)
     same["kind"] = "synergy"
     return {"h": h, "y": y, "n": len(match_ids), "pairs": {"vs": vs, "same": same}}

@@ -81,6 +81,16 @@ def normalize(text: str) -> str:
     return "".join(ch for ch in text.lower() if ch.isalnum())
 
 
+# No bot, a fase de rotas é 2 contra 2: o adc enfrenta o adc E o suporte inimigos,
+# e o suporte também. Por isso os dois contam como "oponentes de lane" um do outro.
+BOT_LANE = ("BOTTOM", "UTILITY")
+
+
+def same_lane(role_a: str, role_b: str) -> bool:
+    """True se as duas roles se enfrentam na fase de rotas (mesma role, ou as duas do bot)."""
+    return role_a == role_b or (role_a in BOT_LANE and role_b in BOT_LANE)
+
+
 def name_key(riot_id: str) -> str:
     """'Fulano #BR1' e 'fulano#br1' viram a mesma chave (sem espaço, minúsculo)."""
     return "".join(riot_id.split()).casefold()
@@ -290,7 +300,7 @@ class Recommender:
 
             for enemy, enemy_role in enemies:
                 d, g = self.counter.get((champ, my_role, enemy, enemy_role), (0.0, 0))
-                weight = self.w["w_lane"] if enemy_role == my_role else self.w["w_counter"]
+                weight = self.w["w_lane"] if same_lane(enemy_role, my_role) else self.w["w_counter"]
                 rec.terms.append(Term("vs", enemy, enemy_role, weight * d, g))
 
             for ally, ally_role in allies:
@@ -362,7 +372,8 @@ class Recommender:
             valor = chance de o inimigo pegar (pick rate na role) x quanto ele te prejudica
 
         Geral:    prejuízo = força base dele (log-odds), somando as roles em que é jogado.
-        Seu pool: prejuízo = força base dele na SUA lane - counter dos seus campeões contra ele,
+        Seu pool: prejuízo = força base dele na SUA lane (no bot, adc e sup inimigos) - counter dos
+                  seus campeões contra ele,
                   em média ponderada pelos seus jogos (o campeão que você mais joga pesa mais).
         Campeões que você joga de verdade nunca são sugeridos (você não vai querer banir seu main).
         """
@@ -392,16 +403,16 @@ class Recommender:
             ))
         general_list.sort(key=lambda b: b.score, reverse=True)
 
-        # --- Contra o seu pool (oponentes da sua lane)
-        personal_list = []
+        # --- Contra o seu pool (oponentes da sua lane; no bot, o adc E o sup inimigos)
+        personal = {}  # champ -> BanSuggestion (um campeão jogado nas duas roles do bot fica com a pior)
         if pool:
             total_weight = sum(pool.values())
             for (champ, role), (lo_b, wr, games) in self.base.items():
-                if role != my_role or champ in skip or not self._is_viable(champ, role, games):
+                if not same_lane(role, my_role) or champ in skip or not self._is_viable(champ, role, games):
                     continue
                 per_champ = []
                 for mine, weight in pool.items():
-                    delta, _ = self.counter.get((mine, my_role, champ, my_role), (0.0, 0))
+                    delta, _ = self.counter.get((mine, my_role, champ, role), (0.0, 0))
                     # log-odds que o seu campeão perde (mesmos pesos da nota)
                     per_champ.append((self.w["w_base"] * lo_b - self.w["w_lane"] * delta, mine, weight))
                 harm = sum(h * w for h, _, w in per_champ) / total_weight
@@ -411,12 +422,15 @@ class Recommender:
                 pp = (sigmoid(-harm) - 0.5) * 100
                 worst = sorted(per_champ, reverse=True)[:2]
                 worst_txt = ", ".join(f"{(sigmoid(-h) - 0.5) * 100:+.1f}% p/ {self.name(m)}" for h, m, _ in worst)
-                personal_list.append(BanSuggestion(
+                as_role = f" como {ROLE_LABEL[role]}" if role != my_role else ""
+                suggestion = BanSuggestion(
                     champ, presence * harm,
-                    short=f"{pp:+.1f}% p/ você, {presence:.0%} pick",
-                    detail=f"{worst_txt} · escolhido em {presence:.0%} das partidas",
-                ))
-            personal_list.sort(key=lambda b: b.score, reverse=True)
+                    short=f"{pp:+.1f}% p/ você{as_role}, {presence:.0%} pick",
+                    detail=f"{worst_txt} · escolhido{as_role} em {presence:.0%} das partidas",
+                )
+                if champ not in personal or suggestion.score > personal[champ].score:
+                    personal[champ] = suggestion
+        personal_list = sorted(personal.values(), key=lambda b: b.score, reverse=True)
 
         return personal_list[:top_n], general_list[:top_n]
 
